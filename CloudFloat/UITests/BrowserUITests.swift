@@ -14,7 +14,7 @@ final class BrowserUITests: XCTestCase {
     func testStartPageExposesBrowserEntryPoints() {
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Ariuno"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Airpip"].waitForExistence(timeout: 15))
         XCTAssertFalse(app.buttons["新建"].exists, "无可见效果的新建入口已移除")
         XCTAssertTrue(app.buttons["书签"].exists)
         XCTAssertTrue(app.buttons["历史"].exists)
@@ -43,7 +43,7 @@ final class BrowserUITests: XCTestCase {
         app.buttons["新建标签页"].tap()
 
         // A fresh tab is a start page, never a hardcoded game page.
-        XCTAssertTrue(app.staticTexts["Ariuno"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Airpip"].waitForExistence(timeout: 10))
 
         let continueButton = app.buttons["继续浏览"]
         XCTAssertTrue(continueButton.waitForExistence(timeout: 10))
@@ -113,7 +113,7 @@ final class BrowserUITests: XCTestCase {
         let home = app.buttons["返回主页"]
         XCTAssertTrue(home.waitForExistence(timeout: 10), "标签页列表应提供返回主页")
         home.tap()
-        XCTAssertTrue(app.staticTexts["Ariuno"].waitForExistence(timeout: 10), "应回到浏览器首页")
+        XCTAssertTrue(app.staticTexts["Airpip"].waitForExistence(timeout: 10), "应回到浏览器首页")
     }
 
     func testBookmarksAndHistorySheetsOpenFromStartPage() {
@@ -157,7 +157,7 @@ final class BrowserUITests: XCTestCase {
         tabsButton.tap()
         XCTAssertTrue(app.buttons["新建标签页"].waitForExistence(timeout: 10))
         app.buttons["新建标签页"].tap()
-        XCTAssertTrue(app.staticTexts["Ariuno"].waitForExistence(timeout: 10), "B 标签显示浏览器首页")
+        XCTAssertTrue(app.staticTexts["Airpip"].waitForExistence(timeout: 10), "B 标签显示浏览器首页")
 
         // Return to A and confirm the PiP state is still bound to the source tab.
         app.buttons["继续浏览"].tap()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Ariuno start page: address entry, quick actions (new tab, bookmarks, history,
+/// Airpip start page: address entry, quick actions (new tab, bookmarks, history,
 /// downloads), recently visited sites and recently closed tabs. Nothing here is a
 /// hardcoded cloud-game entry; every destination comes from user data.
 struct BrowserStartPageView: View {
@@ -66,7 +66,7 @@ struct BrowserStartPageView: View {
                     .font(.system(size: 30, weight: .semibold))
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Ariuno")
+                    Text("Airpip")
                         .font(.system(size: 30, weight: .bold, design: .rounded))
                     Text("现代浏览器 · 内置画中画")
                         .font(.subheadline)
@@ -305,7 +305,7 @@ struct BrowserStartPageView: View {
             Text("非官方浏览器")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text("任何网页都可浏览；画中画是可选能力，需由网页视频自身支持。Ariuno 不保存账号密码或令牌，也不宣称已经验证后台挂机成功。")
+            Text("任何网页都可浏览；画中画是可选能力，需由网页视频自身支持。Airpip 不保存账号密码或令牌，也不宣称已经验证后台挂机成功。")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

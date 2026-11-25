@@ -661,7 +661,7 @@ struct BrowserView: View {
             Text("正在加载页面")
                 .font(.headline)
                 .foregroundStyle(.white)
-            Text("登录与网页内容均在官方网站内完成\nAriuno 不接触账号密码或令牌")
+            Text("登录与网页内容均在官方网站内完成\nAirpip 不接触账号密码或令牌")
                 .font(.caption)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.white.opacity(0.72))

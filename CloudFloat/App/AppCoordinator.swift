@@ -819,7 +819,7 @@ final class AppCoordinator: ObservableObject {
         diagnostics.info(
             .app,
             "app.launch",
-            "Ariuno 启动",
+            "Airpip 启动",
             [
                 "version": appVersion,
                 "os": UIDevice.current.systemVersion,

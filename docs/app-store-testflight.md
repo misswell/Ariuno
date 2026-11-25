@@ -1,4 +1,4 @@
-# Ariuno：创建 App Store 记录并推送 TestFlight
+# Airpip：创建 App Store 记录并推送 TestFlight
 
 本机已配置好 App Store Connect API 密钥和分发证书。以下命令不需要 App 专用密码，
 也不需要重复询问凭据。**`.p8`、证书私钥、Apple ID 密码不得打印、提交或外发。**
@@ -12,7 +12,7 @@
 | 显式 App ID | 已创建：`com.misswell.Ariuno`，资源 ID `PJQF7UQ8T2` |
 | App Store 描述文件 | 已创建并安装：`Ariuno AppStore`（ID `U3V2UYVTYQ`，有效期至 2027-09-06） |
 | 分发证书 | `Apple Distribution: Guofeng Liu (U8U443D7ZL)`，证书资源 ID `J4Z29X3RMS` |
-| App Store Connect App 记录 | **已创建**：Ariuno，App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`，主要语言简体中文 |
+| App Store Connect App 记录 | **已更新**：Airpip，App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`，主要语言简体中文 |
 | App Store 版本 | iOS `1.0`，已关联 build `21`，状态 `WAITING_FOR_REVIEW` |
 | TestFlight 构建 | build `1`–`19` 均已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`）；最新 **build 19** 包含 Safari 式浮动/可收缩玻璃控制栏、全屏铺满的滚动页面、单屏底部安全区、桌面版网站与渲染宽度、可编辑常用网站、单一可拖动网页内 PiP 按钮（带顶部安全区）、全屏隐藏状态栏、始终可见的退出全屏悬浮球和 iOS 26 液态玻璃界面 |
 | TestFlight 内部组 | 已创建「内部测试」；`misswell@foxmail.com` 已加入并发送邀请 |
@@ -42,7 +42,7 @@ App 记录已通过 Chrome 中已登录的 App Store Connect 网页创建；Rele
 | 字段 | 值 |
 |---|---|
 | 平台 | iOS |
-| 名称 | `Ariuno` |
+| 名称 | `Airpip` |
 | 主要语言 | 简体中文 |
 | Bundle ID | `com.misswell.Ariuno`（已注册，下拉可选） |
 | SKU | `ARIUNO-IOS-001` |
@@ -59,7 +59,7 @@ asc web auth login --apple-id "<你的 Apple ID>" --public-provider-id U8U443D7Z
 asc web auth status                     # 期望 authenticated:true
 
 asc web apps create \
-  --name "Ariuno" \
+  --name "Airpip" \
   --bundle-id "com.misswell.Ariuno" \
   --sku "ARIUNO-IOS-001" \
   --primary-locale "zh-Hans" \

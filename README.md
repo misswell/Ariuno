@@ -1,9 +1,9 @@
-# Ariuno
+# Airpip
 
-Ariuno 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 不接收账号密码，不保存令牌，也不宣称已经实现或验证“后台挂机”。
+Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 不接收账号密码，不保存令牌，也不宣称已经实现或验证“后台挂机”。
 
 > **发布状态（2026-11-17）**
-> - App Store Connect App 记录已创建：`Ariuno`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
+> - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
 > - TestFlight：版本 `1.0`、build `1` 已上传，处理状态 `VALID`，导出合规 `usesNonExemptEncryption=false`；内部组「内部测试」已创建，测试员待添加。
 > - App Store 版本 `1.0` 元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；build `1.0 (1)` 已附加。
 > - App 隐私已发布“未收集数据”；iOS 1.0 已于 2026-11-18 提交审核，状态 **WAITING_FOR_REVIEW**（submission `b9684975`）。
@@ -13,7 +13,7 @@ Ariuno 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 > - 自动化测试 **233 项全部通过**（多标签、标签冷启动恢复、标签缩略图、媒体轮询调度、PiP 来源安全关闭、书签、地址栏/搜索、历史、隐私浏览、起始页、下载暂停/续传/分享、状态机、媒体探测、跨域 iframe、Canvas、登录弹窗、隐私脱敏、诊断导出、本地 HTTP 服务）。
 > - 另有 **13 项 XCUITest**：11 项在模拟器上真实点击通过（起始页入口、新建标签、标签页返回主页、书签/历史面板、地址栏导航、历史地址建议、冷启动标签恢复、单行控制栏原地编辑、全屏与退出全屏、工具栏收起为悬浮球并展开、横屏后悬浮球保持原边）；另 2 项设备专用测试在模拟器自动跳过。
 > - Release IPA **0.70 MB**（723,820 字节），`.app` 1.7 MB，主可执行文件 1.58 MB；无第三方依赖、无内嵌浏览器引擎/动态库。
-> - 重构后的 Ariuno 已在 iPhone 15 Pro 真机启动并显示起始页（系统画中画显示“支持”）。
+> - 重构后的 Airpip 已在 iPhone 15 Pro 真机启动并显示起始页（系统画中画显示“支持”）。
 > - 真机 Debug 启动已用 Instruments `App Launch` 实测：进程→首帧 **258.5 ms**，进程→Foreground Active **280.1 ms**（[证据摘要](docs/evidence/device-launch-2026-11-17.txt)）。
 > - 云游戏 PiP 的场景 A–J（切标签后 PiP 持续、后台、关闭来源）仍未执行：需要测试者用自己账号登录并手动点击网页内 PiP 按钮；设备在采集后断开，相关项保持 **UNVERIFIED**。
 > - 历史真机证据（重构前构建）：本地视频 PiP 5 分钟（T01 PASS）、官方登录并进入云游戏（T02 PASS）、登录跨升级保持（T09 PASS）、游戏自动战斗实时 PiP（T03 PASS，单次约 5 分钟）。
@@ -23,15 +23,15 @@ Ariuno 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 > - **用户已于 2026-11-16 明确接受该缩小交付范围**（[接受记录](docs/scope-acceptance.md)）；T04/T05 保持 FAIL，不宣称后台挂机。
 > - M4 原生媒体管线标记为 **Not Feasible**：缺少官方授权、文档化的独立实时媒体流与输入/会话一致性保证。
 
-![Ariuno 首页](docs/images/home.png)
+![Airpip 首页](docs/images/home.png)
 
 浏览器壳（地址栏、标题、HTTP 不安全提示、标签数量角标）：
 
-![Ariuno 浏览器壳](docs/images/browser-shell.png)
+![Airpip 浏览器壳](docs/images/browser-shell.png)
 
 深色模式：
 
-![Ariuno 首页（深色）](docs/images/home-dark.png)
+![Airpip 首页（深色）](docs/images/home-dark.png)
 
 ## 它做什么
 
@@ -194,7 +194,7 @@ CloudFloat/
 - 后台模式仅声明 `audio`，并且只在真实媒体播放或 PiP 可见时配置 `AVAudioSession`；不播放静音音频。
 - 本地测试服务器只绑定 `127.0.0.1`，只读取 `TestPages`，仅 Debug/开发者工具使用，不承载官方游戏会话。
 
-Ariuno 是非官方浏览器工具，不使用游戏官方 Logo 冒充官方客户端。上架前请自行确认米哈游服务条款、品牌/内容授权、App Review 2.5.4 等合规要求。
+Airpip 是非官方浏览器工具，不使用游戏官方 Logo 冒充官方客户端。上架前请自行确认米哈游服务条款、品牌/内容授权、App Review 2.5.4 等合规要求。
 
 ## 重要结论
 
