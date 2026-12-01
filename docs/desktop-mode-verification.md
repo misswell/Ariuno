@@ -177,7 +177,7 @@ xcrun devicectl device orientation set --device 00008130-000E782A26B8001C portra
 - 登录表单与 Canvas 验证码在真机页面中正常渲染；真机截图见 `10`–`12`。
 - 物理真机截图必须在人脸/密码解锁后产生；`devicectl` 无远程解锁能力。
 
-此外，本次已把带修复的 Debug 构建安装到该 iPhone 的正式 bundle id `com.misswell.Ariuno`，解锁后可直接打开 Airpip 复测目标站点。
+此外，本次已把带修复的 **Release** 构建（1.1，build 24，`com.misswell.Ariuno`）通过 `devicectl` 安装到该 iPhone（安装返回 `App installed`；安装后设备于 07:43 断开本地网络，未再远程启动正式包验证）。回到本地网络后可直接打开 Airpip 复测目标站点；`com.misswell.AriunoDesktopQA` 仍保留，用于加载本地桌面测试页。
 
 
 ## 9. 未覆盖边界
