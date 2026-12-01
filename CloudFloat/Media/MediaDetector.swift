@@ -22,10 +22,15 @@ final class MediaDetector: NSObject, ObservableObject {
     var onSnapshot: ((MediaAggregate, MediaFrameSnapshot) -> Void)?
     var onEvent: ((MediaPlaybackEvent) -> Void)?
     var onProbeError: ((String) -> Void)?
+    /// Set by BrowserSession's user-script registry. When present, the detector never touches
+    /// the content controller's script list itself; the registry re-registers both the media
+    /// probe and the desktop viewport script together.
+    var onUserScriptNeedsReinstall: (() -> Void)?
 
     private weak var webView: WKWebView?
     private let userContentController: WKUserContentController
     private var probeSource: String?
+    private(set) var currentUserScript: WKUserScript?
     private var pollTimer: Timer?
     private var inPageControlEnabled: Bool
     private let now: () -> Date
@@ -73,6 +78,8 @@ final class MediaDetector: NSObject, ObservableObject {
         }
         userContentController.removeScriptMessageHandler(forName: Self.messageHandlerName)
         userContentController.removeAllUserScripts()
+        currentUserScript = nil
+        onUserScriptNeedsReinstall = nil
         webView = nil
     }
 
@@ -202,13 +209,28 @@ final class MediaDetector: NSObject, ObservableObject {
     }
 
     private func installUserScript() {
-        guard FeatureFlags.jsMediaProbeEnabled, let source = probeSource else { return }
+        guard FeatureFlags.jsMediaProbeEnabled, let source = probeSource else {
+            currentUserScript = nil
+            onUserScriptNeedsReinstall?()
+            return
+        }
         let enabledLiteral = inPageControlEnabled ? "true" : "false"
         let script = source.replacingOccurrences(of: "__CF_BUTTON_ENABLED__", with: enabledLiteral)
-        userContentController.removeAllUserScripts()
-        userContentController.addUserScript(
-            WKUserScript(source: script, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        let userScript = WKUserScript(
+            source: script,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: false
         )
+        currentUserScript = userScript
+        if let onUserScriptNeedsReinstall {
+            // The session registry owns the controller's script list; wiping it here would
+            // silently drop the desktop viewport script and break desktop mode after any
+            // in-page PiP control change.
+            onUserScriptNeedsReinstall()
+        } else {
+            userContentController.removeAllUserScripts()
+            userContentController.addUserScript(userScript)
+        }
     }
 
     private func evaluate(_ script: String) {

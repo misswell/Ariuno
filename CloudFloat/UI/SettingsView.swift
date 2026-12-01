@@ -116,17 +116,18 @@ struct SettingsView: View {
             Section {
                 Toggle("请求桌面版网站", isOn: $settings.requestDesktopSite)
                 if settings.requestDesktopSite {
-                    Picker("渲染宽度", selection: $settings.desktopViewportWidth) {
-                        Text("1024 px").tag(1024.0)
-                        Text("1280 px").tag(1280.0)
-                        Text("1440 px").tag(1440.0)
-                        Text("1920 px").tag(1920.0)
+                    Picker("CSS 布局宽度", selection: $settings.desktopViewportWidth) {
+                        Text("1024 CSS px").tag(1024.0)
+                        Text("1280 CSS px").tag(1280.0)
+                        Text("1440 CSS px").tag(1440.0)
+                        Text("1920 CSS px").tag(1920.0)
                     }
+                    LabeledContent("宽度适配", value: "自动适配（fit-to-width）")
                 }
             } header: {
                 Text("网页")
             } footer: {
-                Text("开启后使用桌面版 User-Agent，并把网页 CSS 视口宽度设为所选值，适合需要桌面排版的网站。切换会重新加载当前标签；其他标签在下次打开时生效。")
+                Text("开启后使用桌面版 User-Agent，并按所选 CSS 布局宽度排版。页面会按屏幕可视宽度自动等比缩放，首次打开即完整显示，可用双指放大；横竖屏切换会重新适配。这里选择的是 CSS 布局宽度，不是屏幕分辨率。切换会重新加载当前标签；其他标签在下次打开时生效。")
             }
 
             Section {

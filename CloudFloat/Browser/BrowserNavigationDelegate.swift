@@ -13,12 +13,19 @@ final class BrowserNavigationDelegate: NSObject, WKNavigationDelegate {
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
         guard let session else {
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
             return
         }
+        // `webView.configuration` is a copy, so the content mode is supplied for every
+        // navigation here instead of being mutated at runtime. It always matches the desktop
+        // UA and the desktop viewport script.
+        preferences.preferredContentMode = session.desktopModeEnabled ? .desktop : .mobile
+        preferences.allowsContentJavaScript = true
+
         let context = NavigationContext(webKitType: Self.proxy(for: navigationAction.navigationType))
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
         let decision = session.navigationPolicy.decision(
@@ -28,13 +35,13 @@ final class BrowserNavigationDelegate: NSObject, WKNavigationDelegate {
         )
         switch decision {
         case .allow:
-            decisionHandler(.allow)
+            decisionHandler(.allow, preferences)
         case .openExternally(let url):
             session.requestExternalOpen(url)
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
         case .block(let reason):
             session.recordBlockedNavigation(url: navigationAction.request.url, reason: reason)
-            decisionHandler(.cancel)
+            decisionHandler(.cancel, preferences)
         }
     }
 

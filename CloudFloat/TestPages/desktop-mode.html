@@ -5,17 +5,209 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Desktop Mode Test</title>
   <style>
-    body { font-family: -apple-system, sans-serif; padding: 24px; }
-    code { font-size: 14px; word-break: break-all; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      background: #eef2f7;
+      color: #10233b;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 18px 24px;
+      color: #fff;
+      background: linear-gradient(120deg, #0d47a1, #1e88e5 45%, #26c6da);
+    }
+    header h1 { margin: 0; font-size: 22px; }
+    header p { margin: 4px 0 0; font-size: 13px; opacity: .85; }
+    main { box-sizing: border-box; width: 100%; padding: 24px; }
+    .card {
+      box-sizing: border-box;
+      width: 720px;
+      max-width: 100%;
+      margin: 0 auto;
+      padding: 24px;
+      background: #fff;
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(16, 35, 59, .12);
+    }
+    h2 { margin: 0 0 16px; font-size: 20px; }
+    dl {
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      gap: 6px 12px;
+      font-size: 14px;
+      margin: 0 0 20px;
+    }
+    dt { color: #5b6b7d; }
+    dd { margin: 0; font-family: ui-monospace, Menlo, monospace; word-break: break-all; }
+    form { border-top: 1px solid #e3e9f0; padding-top: 18px; }
+    label { display: block; margin: 10px 0 4px; font-size: 13px; color: #5b6b7d; }
+    input[type=text], input[type=password] {
+      box-sizing: border-box;
+      width: 100%;
+      height: 38px;
+      padding: 0 10px;
+      border: 1px solid #c9d4e0;
+      border-radius: 8px;
+      font-size: 15px;
+    }
+    .captcha-row { display: flex; align-items: center; gap: 12px; }
+    .captcha-row input { flex: 1; }
+    #captcha { border: 1px solid #c9d4e0; border-radius: 8px; background: #f4f8ff; }
+    button {
+      margin-top: 16px;
+      width: 100%;
+      height: 40px;
+      border: 0;
+      border-radius: 8px;
+      color: #fff;
+      font-size: 16px;
+      background: #1565c0;
+    }
+    #result { display: block; margin-top: 12px; font-size: 14px; color: #1565c0; }
+    .right-edge {
+      position: fixed;
+      top: 0;
+      right: 0;
+      width: 6px;
+      height: 100%;
+      background: #ff7043;
+    }
   </style>
 </head>
 <body>
-  <h1>Desktop Mode Test</h1>
-  <p>UA: <code id="ua"></code></p>
-  <p>innerWidth: <code id="width"></code></p>
+  <header>
+    <h1>Desktop Mode Test Page</h1>
+    <p>用于验证桌面版布局宽度、fit-to-width 缩放、表单与缩放后的点击坐标。</p>
+  </header>
+  <main>
+    <section class="card">
+      <h2>Viewport 诊断</h2>
+      <dl>
+        <dt>navigator.userAgent</dt><dd id="ua"></dd>
+        <dt>window.innerWidth</dt><dd id="inner-width"></dd>
+        <dt>window.innerHeight</dt><dd id="inner-height"></dd>
+        <dt>window.devicePixelRatio</dt><dd id="dpr"></dd>
+        <dt>visualViewport.width</dt><dd id="vv-width"></dd>
+        <dt>visualViewport.height</dt><dd id="vv-height"></dd>
+        <dt>visualViewport.scale</dt><dd id="vv-scale"></dd>
+        <dt>document.documentElement.scrollWidth</dt><dd id="scroll-width"></dd>
+        <dt>viewport meta</dt><dd id="meta-content"></dd>
+      </dl>
+      <form id="login-form" autocomplete="off">
+        <h2>登录表单 / 验证码</h2>
+        <label for="username">账号</label>
+        <input id="username" name="username" type="text" inputmode="numeric" placeholder="请输入账号">
+        <label for="password">密码</label>
+        <input id="password" name="password" type="password" placeholder="请输入密码">
+        <label for="captcha-answer">验证码</label>
+        <div class="captcha-row">
+          <input id="captcha-answer" name="captcha" type="text" placeholder="不区分大小写">
+          <canvas id="captcha" width="180" height="44" aria-label="验证码"></canvas>
+        </div>
+        <button id="login" type="submit">登录</button>
+        <output id="result"></output>
+      </form>
+    </section>
+  </main>
+  <div class="right-edge" aria-hidden="true"></div>
   <script>
-    document.getElementById('ua').textContent = navigator.userAgent;
-    document.getElementById('width').textContent = String(window.innerWidth);
+    var captchaToken = '3a9p';
+    var captchaCanvas = document.getElementById('captcha');
+    var fields = {
+      ua: document.getElementById('ua'),
+      innerWidth: document.getElementById('inner-width'),
+      innerHeight: document.getElementById('inner-height'),
+      dpr: document.getElementById('dpr'),
+      vvWidth: document.getElementById('vv-width'),
+      vvHeight: document.getElementById('vv-height'),
+      vvScale: document.getElementById('vv-scale'),
+      scrollWidth: document.getElementById('scroll-width'),
+      meta: document.getElementById('meta-content')
+    };
+
+    function currentMetrics() {
+      var viewport = window.visualViewport || {};
+      var meta = document.querySelector('meta[name="viewport"]');
+      return {
+        userAgent: navigator.userAgent,
+        innerWidth: window.innerWidth,
+        innerHeight: window.innerHeight,
+        devicePixelRatio: window.devicePixelRatio,
+        visualViewportWidth: viewport.width || 0,
+        visualViewportHeight: viewport.height || 0,
+        visualViewportScale: viewport.scale || 0,
+        scrollWidth: document.documentElement.scrollWidth,
+        viewportMeta: meta ? meta.getAttribute('content') : null
+      };
+    }
+
+    function renderMetrics() {
+      var metrics = currentMetrics();
+      fields.ua.textContent = metrics.userAgent;
+      fields.innerWidth.textContent = String(metrics.innerWidth);
+      fields.innerHeight.textContent = String(metrics.innerHeight);
+      fields.dpr.textContent = String(metrics.devicePixelRatio);
+      fields.vvWidth.textContent = String(metrics.visualViewportWidth);
+      fields.vvHeight.textContent = String(metrics.visualViewportHeight);
+      fields.vvScale.textContent = String(metrics.visualViewportScale);
+      fields.scrollWidth.textContent = String(metrics.scrollWidth);
+      fields.meta.textContent = metrics.viewportMeta || '(none)';
+    }
+
+    function drawCaptcha() {
+      var context = captchaCanvas.getContext('2d');
+      context.clearRect(0, 0, captchaCanvas.width, captchaCanvas.height);
+      context.fillStyle = '#f4f8ff';
+      context.fillRect(0, 0, captchaCanvas.width, captchaCanvas.height);
+      context.font = '26px ui-monospace, Menlo, monospace';
+      context.fillStyle = '#2a4a7f';
+      context.fillText(captchaToken, 16, 32);
+      for (var i = 0; i < 5; i += 1) {
+        context.strokeStyle = 'rgba(42, 74, 127, ' + (0.12 + i * 0.05) + ')';
+        context.beginPath();
+        context.moveTo(6 + i * 12, 6);
+        context.lineTo(22 + i * 14, 40);
+        context.stroke();
+      }
+      window.__cfCaptchaPainted = true;
+    }
+
+    window.__cfCaptchaToken = captchaToken;
+    window.__cfDesktopMetrics = currentMetrics;
+    window.__cfLastLogin = null;
+
+    document.getElementById('login-form').addEventListener('submit', function(event) {
+      event.preventDefault();
+      var username = document.getElementById('username').value;
+      var password = document.getElementById('password').value;
+      var captcha = document.getElementById('captcha-answer').value;
+      var accepted = captcha.toLowerCase() === captchaToken;
+      window.__cfLastLogin = {
+        username: username,
+        password: password,
+        captcha: captcha,
+        accepted: accepted
+      };
+      document.getElementById('result').textContent =
+        '已提交：' + username + ' / 验证码' + (accepted ? '正确' : '错误');
+    });
+
+    window.addEventListener('resize', renderMetrics);
+    window.addEventListener('orientationchange', renderMetrics);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', renderMetrics);
+    }
+    window.addEventListener('load', function() {
+      renderMetrics();
+      drawCaptcha();
+    });
+    document.getElementById('captcha').addEventListener('click', function() {
+      drawCaptcha();
+    });
+    renderMetrics();
+    drawCaptcha();
   </script>
 </body>
 </html>

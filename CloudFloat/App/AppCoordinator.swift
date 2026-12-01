@@ -215,6 +215,10 @@ final class AppCoordinator: ObservableObject {
             Task { @MainActor in
                 await self.openDebugLocalPage()
             }
+        } else if arguments.contains("-CFOpenDesktopPage") {
+            Task { @MainActor in
+                await self.openDebugLocalPage(page: "desktop-mode.html")
+            }
         }
         if arguments.contains("-CFOpenBrowser") {
             continueBrowsing()
@@ -776,9 +780,9 @@ final class AppCoordinator: ObservableObject {
         browser.webView.load(URLRequest(url: url))
     }
 
-    /// Loads the bundled offline video page through the real BrowserView/browser shell. This is
-    /// a visual smoke test only; it never touches the official service.
-    private func openDebugLocalPage() async {
+    /// Loads a bundled offline test page through the real BrowserView/browser shell. This is a
+    /// visual smoke test only; it never touches the official service.
+    private func openDebugLocalPage(page: String = "native-video.html") async {
         guard let directory = LocalHTTPServer.testPagesDirectory() else {
             diagnostics.error(.test, "debug.local_page", "TestPages 资源缺失")
             return
@@ -803,7 +807,7 @@ final class AppCoordinator: ObservableObject {
                 "加载本地测试页到浏览器视图",
                 ["port": String(port)]
             )
-            guard let url = URL(string: "http://127.0.0.1:\(port)/native-video.html") else {
+            guard let url = URL(string: "http://127.0.0.1:\(port)/\(page)") else {
                 return
             }
             browser.webView.load(URLRequest(url: url))

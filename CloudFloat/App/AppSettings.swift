@@ -163,7 +163,8 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(requestDesktopSite, forKey: Key.requestDesktopSite) }
     }
 
-    /// CSS viewport width used when desktop mode is on. WebKit scales it to the screen.
+    /// CSS layout width used when desktop mode is on. The session's viewport script fits this
+    /// width to the visible screen width (fit-to-width); it is not a display resolution.
     @Published var desktopViewportWidth: Double {
         didSet {
             let clamped = min(max(desktopViewportWidth, 800), 1920)
@@ -225,6 +226,34 @@ final class AppSettings: ObservableObject {
             max(defaults.object(forKey: Key.desktopViewportWidth) as? Double ?? 1280, 800),
             1920
         )
+        #if DEBUG
+        // QA-only launch flags for the desktop-rendering smoke test / screenshots. They change
+        // this session's state but restore the persisted values afterwards, so a screenshot run
+        // never leaves desktop mode switched on for the next launch.
+        let arguments = ProcessInfo.processInfo.arguments
+        let storedDesktopSite = defaults.object(forKey: Key.requestDesktopSite)
+        let storedViewportWidth = defaults.object(forKey: Key.desktopViewportWidth)
+        if arguments.contains("-CFDesktopSite") {
+            requestDesktopSite = true
+        } else if arguments.contains("-CFMobileSite") {
+            requestDesktopSite = false
+        }
+        if let index = arguments.firstIndex(of: "-CFDesktopWidth"),
+           arguments.indices.contains(index + 1),
+           let width = Double(arguments[index + 1]) {
+            desktopViewportWidth = min(max(width, 800), 1920)
+        }
+        if let storedDesktopSite {
+            defaults.set(storedDesktopSite, forKey: Key.requestDesktopSite)
+        } else {
+            defaults.removeObject(forKey: Key.requestDesktopSite)
+        }
+        if let storedViewportWidth {
+            defaults.set(storedViewportWidth, forKey: Key.desktopViewportWidth)
+        } else {
+            defaults.removeObject(forKey: Key.desktopViewportWidth)
+        }
+        #endif
     }
 
     func markFirstRunCompleted() {

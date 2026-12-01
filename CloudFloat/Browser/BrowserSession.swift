@@ -105,7 +105,6 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
     private var pendingRestoredURL: URL?
     private(set) var desktopModeEnabled = false
     private(set) var desktopViewportWidth = 1280
-    private var desktopViewportBaseInstalled = false
 
     init(
         id: UUID = UUID(),
@@ -136,6 +135,11 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        // The content mode must be set on the configuration *before* the web view is created.
+        // Runtime changes are applied per navigation by BrowserNavigationDelegate because
+        // `webView.configuration` returns a copy.
+        configuration.defaultWebpagePreferences.preferredContentMode =
+            desktopModeEnabled ? .desktop : .mobile
         // Default false: script-initiated popups require a user gesture. Tests may opt in to
         // exercise the popup plumbing; production never enables automatic windows.
         configuration.preferences.javaScriptCanOpenWindowsAutomatically =
@@ -169,6 +173,12 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         webView.isInspectable = true
         #endif
 
+        // The session owns every user script. MediaDetector reports when its probe source
+        // changes and the registry re-registers both scripts together, so a PiP preference
+        // change can never drop the desktop viewport script.
+        mediaDetector.onUserScriptNeedsReinstall = { [weak self] in
+            self?.installUserScripts()
+        }
         applyDesktopMode(
             enabled: desktopModeEnabled,
             viewportWidth: self.desktopViewportWidth,
@@ -191,73 +201,111 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
     private static let desktopUserAgent =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
 
-    /// Applies Safari-style desktop mode. The viewport script is replaced rather than
-    /// accumulated, and the caller decides whether to reload the page.
+    /// Applies desktop mode. Exactly one desktop viewport script is registered while the mode
+    /// is on; switching or changing the width re-registers it through the session registry.
+    /// The caller decides whether the page is reloaded.
     func applyDesktopMode(enabled: Bool, viewportWidth: Int, reload: Bool) {
         desktopModeEnabled = enabled
         desktopViewportWidth = min(max(viewportWidth, 800), 1920)
         webView.customUserAgent = enabled ? Self.desktopUserAgent : nil
-        webView.configuration.defaultWebpagePreferences.preferredContentMode =
-            enabled ? .desktop : .mobile
-
-        if enabled, !desktopViewportBaseInstalled {
-            let script = WKUserScript(
-                source: Self.desktopViewportBaseSource,
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
-            webView.configuration.userContentController.addUserScript(script)
-            desktopViewportBaseInstalled = true
-        }
-        // A small setter script is appended for every change; the newest one wins because
-        // WKUserContentController executes scripts in insertion order. Mobile-only sessions
-        // keep exactly the MediaProbe script (and no desktop scripts).
-        if enabled || desktopViewportBaseInstalled {
-            let setter = WKUserScript(
-                source: "window.__cfDesktopWidth = \(enabled ? desktopViewportWidth : 0); window.dispatchEvent(new Event('cf-desktop-viewport'));",
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: true
-            )
-            webView.configuration.userContentController.addUserScript(setter)
-        }
-
+        installUserScripts()
         if reload {
             webView.reload()
         }
     }
 
-    private static let desktopViewportBaseSource = """
-    (function() {
-      if (window.__cfDesktopViewportInstalled) { return; }
-      window.__cfDesktopViewportInstalled = true;
-      function apply() {
-        var width = window.__cfDesktopWidth || 0;
-        var meta = document.querySelector('meta[name="viewport"]');
-        if (width > 0) {
-          if (window.__cfDesktopOriginalViewport === undefined) {
-            window.__cfDesktopOriginalViewport = meta ? meta.getAttribute('content') : null;
-          }
-          if (!meta) {
-            meta = document.createElement('meta');
-            meta.setAttribute('name', 'viewport');
-            (document.head || document.documentElement).appendChild(meta);
-          }
-          meta.setAttribute('content', 'width=' + width + ', initial-scale=1, maximum-scale=5');
-        } else if (window.__cfDesktopOriginalViewport !== undefined) {
-          if (window.__cfDesktopOriginalViewport === null) {
-            if (meta) { meta.remove(); }
-          } else if (meta) {
-            meta.setAttribute('content', window.__cfDesktopOriginalViewport);
-          }
-          window.__cfDesktopOriginalViewport = undefined;
+    /// Single source of truth for every `WKUserScript` on this web view. `removeAllUserScripts`
+    /// is only ever called here so the media probe and desktop viewport script can never drop
+    /// each other. Mobile-only sessions keep exactly the MediaProbe script.
+    private func installUserScripts() {
+        let controller = configuration.userContentController
+        controller.removeAllUserScripts()
+        if let mediaScript = mediaDetector.currentUserScript {
+            controller.addUserScript(mediaScript)
         }
-      }
-      window.addEventListener('cf-desktop-viewport', apply);
-      document.addEventListener('DOMContentLoaded', apply);
-      window.addEventListener('load', apply);
-      new MutationObserver(apply).observe(document.documentElement, { childList: true, subtree: true });
-    })();
-    """
+        if desktopModeEnabled {
+            controller.addUserScript(Self.desktopViewportUserScript(layoutWidth: desktopViewportWidth))
+        }
+    }
+
+    /// Fit-to-width desktop viewport.
+    ///
+    /// iOS WKWebView ignores `width=<N>` for visual scaling when `initial-scale` is also set
+    /// (the old `width=1920, initial-scale=1` combination laid the page out at 1920 CSS px but
+    /// displayed it at 1:1, so only the top-left slice was visible). It also clamps its own
+    /// shrink-to-fit zoom at 0.25, which is not enough for a 1920 px layout on a phone.
+    ///
+    /// The fix sets the zoom explicitly to `deviceCSSWidth / layoutWidth` and mirrors it into
+    /// `minimum-scale`, so the first load is already fitted. Re-applying the same meta content
+    /// is a no-op; when the visual viewport width changes (rotation) the scale is recomputed
+    /// and WebKit re-fits. Pinch-zoom stays native because the value only changes when the
+    /// device width changes, not when the user zooms.
+    static func desktopViewportUserScript(layoutWidth: Int) -> WKUserScript {
+        let source = """
+        (function() {
+          var layoutWidth = \(layoutWidth);
+          function deviceWidth() {
+            var viewport = window.visualViewport;
+            var scale = viewport && viewport.scale ? viewport.scale : 1;
+            var width = (window.innerWidth || 0) * scale;
+            if (!(width > 0)) {
+              width = (window.screen && window.screen.width) || 0;
+            }
+            if (!(width > 0)) {
+              width = document.documentElement.clientWidth || 0;
+            }
+            return width;
+          }
+          function viewportContent() {
+            var fit = layoutWidth > 0 ? deviceWidth() / layoutWidth : 1;
+            if (!(fit > 0) || !isFinite(fit)) { fit = 1; }
+            var maximum = Math.max(5, fit);
+            return 'width=' + layoutWidth +
+              ', initial-scale=' + fit +
+              ', minimum-scale=' + fit +
+              ', maximum-scale=' + maximum +
+              ', user-scalable=yes';
+          }
+          function viewportMetas() {
+            var metas = document.querySelectorAll('meta[name="viewport"]');
+            if (metas.length === 0) {
+              var meta = document.createElement('meta');
+              meta.setAttribute('name', 'viewport');
+              (document.head || document.documentElement).appendChild(meta);
+              metas = [meta];
+            }
+            return metas;
+          }
+          function apply() {
+            try {
+              var content = viewportContent();
+              var metas = viewportMetas();
+              for (var i = 0; i < metas.length; i++) {
+                if (metas[i].getAttribute('content') !== content) {
+                  metas[i].setAttribute('content', content);
+                }
+              }
+            } catch (error) {}
+          }
+          apply();
+          document.addEventListener('DOMContentLoaded', apply);
+          window.addEventListener('load', apply);
+          window.addEventListener('resize', apply);
+          window.addEventListener('orientationchange', apply);
+          new MutationObserver(apply).observe(document.documentElement, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['content']
+          });
+        })();
+        """
+        return WKUserScript(
+            source: source,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+    }
 
     /// Developer test-page access is a runtime switch, but only ever enabled in DEBUG builds.
     func updateLocalTestAccess(enabled: Bool) {
