@@ -2,11 +2,12 @@
 
 Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 不接收账号密码，不保存令牌，也不宣称已经实现或验证“后台挂机”。
 
-> **发布状态（2026-11-17）**
+> **发布状态（2026-12-02）**
 > - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
-> - TestFlight：版本 `1.0`、build `1` 已上传，处理状态 `VALID`，导出合规 `usesNonExemptEncryption=false`；内部组「内部测试」已创建，测试员待添加。
-> - App Store 版本 `1.0` 元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；build `1.0 (1)` 已附加。
-> - App 隐私已发布“未收集数据”；iOS 1.0 已于 2026-11-18 提交审核，状态 **WAITING_FOR_REVIEW**（submission `b9684975`）。
+> - TestFlight：版本 `1.1.1`、build `25` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），已加入内部组「内部测试」，自动通知已开启；包含桌面版网页 fit-to-width 修复。
+> - App Store：`1.1` 已上线（`READY_FOR_SALE`）；`1.1` 构建通道已关闭，因此 TestFlight 使用 `1.1.1` train。
+> - App Store 版本元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写。
+> - App 隐私已发布“未收集数据”。
 >
 > **当前状态（2026-11-17）**
 > - 源码、工程配置、测试页与开发文档已实现；Debug/Release 构建、Release Archive 与 IPA 导出成功。

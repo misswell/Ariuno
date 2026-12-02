@@ -1,7 +1,7 @@
 # 桌面版网页与 1080P 视口适配修复记录
 
 日期：2026-12-02
-构建：Debug，Ariuno/Airpip 1.1（build 24 + 本次修改）
+构建：Debug 验证 1.1（build 24 + 本次修改）；TestFlight Release 1.1.1（build 25）
 验证设备：iPhone 17 Pro 模拟器（iOS 26.3.1）+ 物理 iPhone 15 Pro（真机竖屏/横屏/移动版截图与测量见第 4、8 节）
 
 ## 1. 结论
@@ -178,6 +178,8 @@ xcrun devicectl device orientation set --device 00008130-000E782A26B8001C portra
 - 物理真机截图必须在人脸/密码解锁后产生；`devicectl` 无远程解锁能力。
 
 此外，本次已把带修复的 **Release** 构建（1.1，build 24，`com.misswell.Ariuno`）通过 `devicectl` 安装到该 iPhone（安装返回 `App installed`；安装后设备于 07:43 断开本地网络，未再远程启动正式包验证）。回到本地网络后可直接打开 Airpip 复测目标站点；`com.misswell.AriunoDesktopQA` 仍保留，用于加载本地桌面测试页。
+
+TestFlight：`1.1.1` / build `25` 已于 2026-12-02 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），已加入内部组「内部测试」并启用自动通知；该构建包含本次桌面版 fit-to-width 修复。
 
 
 ## 9. 未覆盖边界
