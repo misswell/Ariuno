@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Login Credential Test</title>
+  <style>
+    body { font-family: -apple-system, sans-serif; margin: 0; padding: 24px; background: #f2f6fb; color: #10233b; }
+    h1 { font-size: 20px; }
+    form { max-width: 420px; background: #fff; padding: 20px; border-radius: 12px; box-shadow: 0 6px 20px rgba(16,35,59,.1); }
+    label { display: block; margin: 12px 0 4px; font-size: 13px; color: #5b6b7d; }
+    input { box-sizing: border-box; width: 100%; height: 38px; padding: 0 10px; border: 1px solid #c9d4e0; border-radius: 8px; font-size: 15px; }
+    button { margin-top: 16px; width: 100%; height: 40px; border: 0; border-radius: 8px; color: #fff; background: #1565c0; font-size: 16px; }
+    output { display: block; margin-top: 12px; font-size: 14px; color: #1565c0; }
+  </style>
+</head>
+<body>
+  <h1>Login Credential Test</h1>
+  <form id="login-form">
+    <label for="username">账号</label>
+    <input id="username" name="username" type="text" autocomplete="username" placeholder="请输入账号">
+    <label for="password">密码</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入密码">
+    <button id="login" type="submit">登录</button>
+    <output id="result"></output>
+  </form>
+  <script>
+    window.__cfLastLogin = null;
+    document.getElementById('login-form').addEventListener('submit', function(event) {
+      event.preventDefault();
+      window.__cfLastLogin = {
+        username: document.getElementById('username').value,
+        password: document.getElementById('password').value
+      };
+      document.getElementById('result').textContent = '登录已提交（测试页不会发送数据）';
+    });
+  </script>
+</body>
+</html>

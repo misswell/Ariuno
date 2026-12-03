@@ -5,9 +5,40 @@ struct SettingsView: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var diagnostics: DiagnosticsStore
     @State private var showClearConfirmation = false
+    @State private var showProfiles = false
 
     var body: some View {
         Form {
+            Section {
+                Button {
+                    showProfiles = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: coordinator.activeProfile.iconName)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(.tint)
+                            .frame(width: 28)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(coordinator.activeProfile.name)
+                                .foregroundStyle(.primary)
+                            Text("当前浏览器账户")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text("切换")
+                            .foregroundStyle(.tint)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("settings-profile-button")
+            } header: {
+                Text("浏览器账户")
+            } footer: {
+                Text("每个账户拥有独立的 Cookie、网站登录状态、标签页、历史记录与书签。切换账户不会退出登录。")
+            }
+
             Section {
                 Toggle("进入网页时收起为悬浮球", isOn: $settings.collapseToolbarToBallOnOpen)
                 HStack {
@@ -68,8 +99,8 @@ struct SettingsView: View {
             }
 
             Section {
-                LabeledContent("WebKit Cookie 记录", value: "\(coordinator.cookieStore.cookieRecordCount)")
-                LabeledContent("已记录站点数", value: "\(coordinator.cookieStore.domainRecordCount)")
+                LabeledContent("当前账户 Cookie 记录", value: "\(coordinator.cookieStore.cookieRecordCount)")
+                LabeledContent("当前账户站点数", value: "\(coordinator.cookieStore.domainRecordCount)")
                 Button(role: .destructive) {
                     showClearConfirmation = true
                 } label: {
@@ -78,14 +109,14 @@ struct SettingsView: View {
                             ProgressView()
                                 .controlSize(.small)
                         }
-                        Text(coordinator.isClearingWebsiteData ? "正在清除…" : "清除网站数据…")
+                        Text(coordinator.isClearingWebsiteData ? "正在清除…" : "清除当前账户的网站数据…")
                     }
                 }
                 .disabled(coordinator.isClearingWebsiteData)
             } header: {
                 Text("隐私与数据")
             } footer: {
-                Text("只统计域名级 Cookie 网站记录，不读取 Cookie 名称、值或 HttpOnly 内容；该计数不能证明登录状态。清除网站数据会退出登录，并删除 Cookie、本地存储与缓存；诊断日志与设置不会删除。")
+                Text("只统计当前账户的域名级 Cookie 网站记录，不读取 Cookie 名称、值或 HttpOnly 内容；该计数不能证明登录状态。清除只影响“\(coordinator.activeProfile.name)”账户，会退出该账户的网站登录并删除其 Cookie、本地存储与缓存；其他账户、诊断日志与设置不受影响。")
             }
 
             Section {
@@ -128,6 +159,19 @@ struct SettingsView: View {
                 Text("网页")
             } footer: {
                 Text("开启后使用桌面版 User-Agent，并按所选 CSS 布局宽度排版。页面会按屏幕可视宽度自动等比缩放，首次打开即完整显示，可用双指放大；横竖屏切换会重新适配。这里选择的是 CSS 布局宽度，不是屏幕分辨率。切换会重新加载当前标签；其他标签在下次打开时生效。")
+            }
+
+            Section {
+                Toggle("记住密码", isOn: $settings.rememberPasswords)
+                NavigationLink {
+                    SavedPasswordsView(store: coordinator.credentialStore)
+                } label: {
+                    Label("已保存的密码", systemImage: "key")
+                }
+            } header: {
+                Text("密码")
+            } footer: {
+                Text("默认关闭。开启后，网页提交登录表单时会弹窗询问是否把账号密码保存在本机 Keychain；再次打开同一站点时会询问是否填充。密码只在本机、不同步 iCloud、不上传；私密标签不会读取或保存。关闭后不再询问，已保存的条目可在“已保存的密码”中删除。")
             }
 
             Section {
@@ -181,19 +225,23 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showProfiles) {
+            BrowserProfilePickerView()
+                .environmentObject(coordinator)
+        }
         .confirmationDialog(
-            "清除所有网站数据？",
+            "清除当前账户的网站数据？",
             isPresented: $showClearConfirmation,
             titleVisibility: .visible
         ) {
-            Button("清除并退出登录", role: .destructive) {
+            Button("清除并退出当前账户登录", role: .destructive) {
                 Task {
                     _ = await coordinator.clearWebsiteData()
                 }
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("这会删除 WKWebView 的 Cookie、本地存储、IndexedDB 与缓存，并退出当前会话与画中画。下次打开官方页面需要重新登录。此操作不可撤销。")
+            Text("这只会删除“\(coordinator.activeProfile.name)”账户的 Cookie、本地存储、IndexedDB 与缓存，并退出该账户的当前会话与画中画。其他浏览器账户的登录状态不受影响。此操作不可撤销。")
         }
     }
 

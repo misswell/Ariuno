@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>CloudFloat · Profile storage probe</title>
+</head>
+<body style="background:#080b12;color:#eef2f8;font-family:-apple-system,sans-serif;padding:24px">
+  <h1>Profile storage probe</h1>
+  <p id="status">ready</p>
+  <script>
+    (() => {
+      'use strict';
+      const DB_NAME = 'cf_profile_probe_db';
+      const STORE_NAME = 'kv';
+      const LOCAL_KEY = 'cf_profile_probe';
+      window.__cfProfileProbeLoads = (window.__cfProfileProbeLoads || 0) + 1;
+
+      function openDatabase(onSuccess, onFailure) {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        request.onerror = () => onFailure(request.error);
+        request.onsuccess = () => onSuccess(request.result);
+      }
+
+      window.__cfProfileProbe = {
+        writeLocal: function(value) {
+          localStorage.setItem(LOCAL_KEY, value);
+          return localStorage.getItem(LOCAL_KEY) || '';
+        },
+        readLocal: function() {
+          return localStorage.getItem(LOCAL_KEY) || '';
+        },
+        writeIDB: function(value) {
+          localStorage.setItem('cf_profile_idb_state', 'pending');
+          openDatabase(function(db) {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(value, 'key');
+            tx.oncomplete = function() {
+              db.close();
+              localStorage.setItem('cf_profile_idb_state', 'done:' + value);
+            };
+            tx.onerror = function() {
+              localStorage.setItem('cf_profile_idb_state', 'error');
+            };
+          }, function() {
+            localStorage.setItem('cf_profile_idb_state', 'error');
+          });
+        },
+        readIDB: function() {
+          localStorage.setItem('cf_profile_idb_state', 'pending');
+          openDatabase(function(db) {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const get = tx.objectStore(STORE_NAME).get('key');
+            get.onsuccess = function() {
+              const value = get.result || '';
+              db.close();
+              localStorage.setItem('cf_profile_idb_state', 'done:' + value);
+            };
+            get.onerror = function() {
+              db.close();
+              localStorage.setItem('cf_profile_idb_state', 'error');
+            };
+          }, function() {
+            localStorage.setItem('cf_profile_idb_state', 'error');
+          });
+        }
+      };
+    })();
+  </script>
+</body>
+</html>

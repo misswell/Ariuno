@@ -167,6 +167,15 @@ struct BrowserView: View {
             syncAddressText()
             bindScrollDirection()
         }
+        .onChange(of: coordinator.profileManager.activeProfileID) { _, _ in
+            // A profile switch swaps the visible tab set without recreating any web view.
+            compactChrome = false
+            contentScrolledUnderStatusBar = false
+            isEditingAddress = false
+            addressFieldFocused = false
+            syncAddressText()
+            bindScrollDirection()
+        }
         .onChange(of: coordinator.browser.loadGeneration) { _, _ in
             // A newly opened page always starts below the status bar, even when the previous
             // page was left scrolled underneath it.
@@ -232,6 +241,8 @@ struct BrowserView: View {
                 HistoryView()
             case .downloads:
                 DownloadsView()
+            case .profiles:
+                BrowserProfilePickerView()
             }
         }
     }
@@ -257,7 +268,9 @@ struct BrowserView: View {
                 proxy.size.height - topFrameInset - insets.top - insets.bottom - bottomFrameInset
             )
             BrowserTabHostView(
-                sessions: coordinator.tabs.sessions,
+                // Every profile's tabs stay mounted so a PiP source WebView is never removed
+                // from the hierarchy by an account switch. Hidden profiles remain invisible.
+                sessions: coordinator.profileManager.allSessions,
                 activeSessionID: coordinator.tabs.activeSessionID,
                 topContentInset: 0,
                 bottomContentInset: isBallMode
@@ -305,6 +318,7 @@ struct BrowserView: View {
         HStack(spacing: 8) {
             compactBackButton
             compactAddressPill
+            compactProfileButton
             compactTabsButton
             compactMoreButton
         }
@@ -411,6 +425,33 @@ struct BrowserView: View {
         .frame(height: barSegmentSize)
         .liquidGlassCapsule(tint: .black.opacity(0.44))
         .shadow(color: .black.opacity(0.18), radius: 9, y: 3)
+    }
+
+    private var compactProfileButton: some View {
+        Button {
+            activeSheet = .profiles
+        } label: {
+            Image(systemName: coordinator.activeProfile.iconName)
+                .font(.system(size: barIconSize, weight: .semibold))
+                .frame(width: barSegmentSize, height: barSegmentSize)
+                .contentShape(Rectangle())
+                .liquidGlass(
+                    cornerRadius: compactChrome ? 12 : 14,
+                    tint: .black.opacity(0.44),
+                    interactive: true
+                )
+                .shadow(color: .black.opacity(0.18), radius: 9, y: 3)
+                .overlay(alignment: .topTrailing) {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 7, height: 7)
+                        .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 1))
+                        .padding(6)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("浏览器账户，\(coordinator.activeProfile.name)")
+        .accessibilityIdentifier("browser-profile-button")
     }
 
     private var compactTabsButton: some View {
@@ -822,6 +863,7 @@ private enum GameSheet: Identifiable {
     case bookmarks
     case history
     case downloads
+    case profiles
 
     var id: String {
         switch self {
@@ -832,6 +874,7 @@ private enum GameSheet: Identifiable {
         case .bookmarks: return "bookmarks"
         case .history: return "history"
         case .downloads: return "downloads"
+        case .profiles: return "profiles"
         }
     }
 }

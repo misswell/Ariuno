@@ -83,6 +83,8 @@ final class HistoryStore: ObservableObject {
     /// Writes the current entries synchronously with atomic replacement. Used by tests and
     /// when the app is about to suspend, so persistence is deterministic.
     func flush() {
+        persistenceTask?.cancel()
+        persistenceTask = nil
         let url = fileURL
         do {
             try FileManager.default.createDirectory(
@@ -99,22 +101,35 @@ final class HistoryStore: ObservableObject {
         }
     }
 
+    /// Stops pending writes and removes the on-disk history. Used only when deleting a
+    /// profile, so a queued utility write cannot recreate the directory after cleanup.
+    func discardPersistedData() {
+        persistenceTask?.cancel()
+        persistenceTask = nil
+        entries.removeAll()
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+
     private func persistAsync() {
+        persistenceTask?.cancel()
         let entries = self.entries
         let url = fileURL
-        Task.detached(priority: .utility) {
+        persistenceTask = Task.detached(priority: .utility) {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard !Task.isCancelled,
+                  let data = try? encoder.encode(entries) else { return }
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            let encoder = JSONEncoder()
-            encoder.dateEncodingStrategy = .iso8601
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            if let data = try? encoder.encode(entries) {
-                try? data.write(to: url, options: [.atomic])
-            }
+            guard !Task.isCancelled else { return }
+            try? data.write(to: url, options: [.atomic])
         }
     }
+
+    private var persistenceTask: Task<Void, Never>?
 }
 
 /// Groups user library stores. Bookmarks, history, and recently closed tabs are independent

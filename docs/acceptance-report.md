@@ -296,7 +296,7 @@ Executed 7 tests, with 1 test skipped and 0 failures (0 unexpected)
 
 ### 6.1 为什么这些项不能由自动化代做
 
-- 云游戏 A–J 需要真实账号登录、可能包含验证码/二次验证；本项目明确不接收、不保存、不代填账号密码或令牌。
+- 云游戏 A–J 需要真实账号登录、可能包含验证码/二次验证；本项目默认不接收、不保存、不代填账号密码或令牌；可选的本机 Keychain“记住密码”默认关闭、需用户显式确认、不上传。
 - 设备侧 UI automation 不可用：XCUITest runner 在连接前退出（exit code 74），无法用脚本点击网页内 PiP 按钮。
 - 设备当前 `unavailable`；`devicectl install` / `xctrace` 均无法连接。
 - 因此 A–J 必须由测试者在自己的账号环境下操作；Agent 不会用普通视频/模拟器结果冒充云游戏 PiP。

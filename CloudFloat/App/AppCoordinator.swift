@@ -128,18 +128,23 @@ struct PiPCapabilityReport: Identifiable, Equatable {
 final class AppCoordinator: ObservableObject {
     let settings: AppSettings
     let diagnostics: DiagnosticsStore
-    let tabs: BrowserTabManager
-    let bookmarks: BookmarkStore
+    /// Owns every profile's metadata and lazy runtimes. External code keeps using `tabs`,
+    /// `library`, `bookmarks` and `browser`; those now resolve to the active profile.
+    let profileManager: BrowserProfileManager
     let shortcuts: StartPageShortcutStore
     let session: SessionMonitor
     let network: NetworkObserver
     let recovery: WebContentRecovery
     let audioSession: AudioSessionManager
     let pipManager: PiPManager
-    let library: BrowserLibraryStore
+    /// Optional per-host web credentials. Only written after an explicit native save prompt.
+    let credentialStore: CredentialStore
 
+    var tabs: BrowserTabManager { profileManager.activeTabManager }
+    var library: BrowserLibraryStore { profileManager.activeLibrary }
+    var bookmarks: BookmarkStore { library.bookmarks }
     var browser: BrowserSession { tabs.activeSession }
-    /// Shared across every tab; owned by the tab manager so downloads survive tab switches.
+    /// Shared across every tab and profile, so a download never disappears on account switch.
     var downloadManager: DownloadManager { tabs.downloadManager }
     var media: MediaDetector { browser.mediaDetector }
     var pip: WebPictureInPictureCoordinator { pipManager.coordinator(for: browser) }
@@ -160,6 +165,7 @@ final class AppCoordinator: ObservableObject {
     #endif
 
     private var cancellables = Set<AnyCancellable>()
+    private var runtimeCancellables: [UUID: Set<AnyCancellable>] = [:]
     private var toastTask: Task<Void, Never>?
     private var pendingPiPCloseTasks: [UUID: Task<Void, Never>] = [:]
     private var lastSnapshotSignature = ""
@@ -169,32 +175,65 @@ final class AppCoordinator: ObservableObject {
         settings: AppSettings,
         diagnostics: DiagnosticsStore,
         recentlyClosed: RecentlyClosedStore? = nil,
-        tabPersistence: TabSessionStore? = nil
+        tabPersistence: TabSessionStore? = nil,
+        profileStore: BrowserProfileStore? = nil,
+        userDefaults: UserDefaults? = nil,
+        removeProfileWebsiteData: ((UUID) async throws -> Void)? = nil
     ) {
         self.settings = settings
         self.diagnostics = diagnostics
+        let credentialStore = CredentialStore()
+        self.credentialStore = credentialStore
 
         let policy = NavigationPolicy(
             allowsLocalTestPages: settings.allowLocalTestPages && FeatureFlags.localTestServerEnabled,
             localTestPorts: [],
             allowedFileDirectory: Bundle.main.resourceURL?.appendingPathComponent("TestPages")
         )
-        self.tabs = BrowserTabManager(
-            navigationPolicy: policy,
-            inPageControlEnabled: settings.enableInPagePiPButton,
-            desktopModeEnabled: settings.requestDesktopSite,
-            desktopViewportWidth: Int(settings.desktopViewportWidth),
-            recentlyClosed: recentlyClosed,
-            persistence: tabPersistence
+        let defaults = userDefaults ?? .standard
+        let store = profileStore ?? BrowserProfileStore(defaults: defaults)
+        #if DEBUG
+        // QA-only reset hook for deterministic UI tests. Never enabled in Release.
+        if ProcessInfo.processInfo.arguments.contains("-CFResetProfiles") {
+            store.resetAllProfileStorage()
+        }
+        #endif
+        var profileConfiguration = BrowserProfileManager.Configuration()
+        profileConfiguration.navigationPolicy = policy
+        profileConfiguration.inPageControlEnabled = settings.enableInPagePiPButton
+        profileConfiguration.desktopModeEnabled = settings.requestDesktopSite
+        profileConfiguration.desktopViewportWidth = Int(settings.desktopViewportWidth)
+        profileConfiguration.credentialStore = credentialStore
+        profileConfiguration.remembersPasswords = { settings.rememberPasswords }
+        profileConfiguration.userDefaults = defaults
+        profileConfiguration.defaultTabPersistence = tabPersistence
+        profileConfiguration.defaultRecentlyClosed = recentlyClosed
+        var dataStoreRemover = removeProfileWebsiteData
+        #if DEBUG
+        // QA-only hook used by UI tests to exercise the "WebKit deletion failed" path without
+        // corrupting a real data store. Never available in Release builds.
+        if dataStoreRemover == nil,
+           ProcessInfo.processInfo.arguments.contains("-CFSimulateProfileRemovalFailure") {
+            dataStoreRemover = { _ in
+                throw NSError(
+                    domain: "CFProfileUITest",
+                    code: 1,
+                    userInfo: [NSLocalizedDescriptionKey: "模拟的网站数据删除失败"]
+                )
+            }
+        }
+        #endif
+        self.profileManager = BrowserProfileManager(
+            store: store,
+            configuration: profileConfiguration,
+            removeWebsiteData: dataStoreRemover
         )
-        self.bookmarks = BookmarkStore()
         self.shortcuts = StartPageShortcutStore()
         self.session = SessionMonitor()
         self.network = NetworkObserver()
         self.recovery = WebContentRecovery()
         self.audioSession = AudioSessionManager()
         self.pipManager = PiPManager()
-        self.library = BrowserLibraryStore()
 
         wire()
         configure(tabs.activeSession)
@@ -246,8 +285,11 @@ final class AppCoordinator: ObservableObject {
                     ["source": Self.shortTabID(source)]
                 )
             }
-            // Persist tab metadata before suspension; PiP source tabs are left untouched.
-            tabs.savePersistedStateNow()
+            // Persist every profile's tab metadata before suspension; PiP source tabs are
+            // left untouched.
+            for manager in profileManager.allTabManagers {
+                manager.savePersistedStateNow()
+            }
             updateMediaScheduling()
             updateAudioSession()
         case .active:
@@ -319,7 +361,15 @@ final class AppCoordinator: ObservableObject {
 
     func activateTab(_ tabSession: BrowserSession) {
         let pipSourceBeforeSwitch = pipManager.activePiPTabID
-        tabs.activateTab(tabSession)
+        // A caller holding a session from another profile (for example a PiP status entry)
+        // switches accounts first instead of silently activating a hidden tab.
+        if tabSession.profileID != profileManager.activeProfileID {
+            _ = switchProfile(id: tabSession.profileID)
+        }
+        guard let manager = profileManager.tabManager(forProfileID: tabSession.profileID) else {
+            return
+        }
+        manager.activateTab(tabSession)
         session.resetForTabSwitch(hasLoadedPage: tabSession.hasLoadedPage)
         route = .game
         hasStartedBrowser = true
@@ -355,7 +405,11 @@ final class AppCoordinator: ObservableObject {
             beginDeferredPiPClose(tabSession)
             return .closed
         }
-        let outcome = tabs.closeTab(tabSession, force: force)
+        guard let manager = profileManager.tabManager(forProfileID: tabSession.profileID) else {
+            finishTabClose(tabSession)
+            return .closed
+        }
+        let outcome = manager.closeTab(tabSession, force: force)
         switch outcome {
         case .closed:
             finishTabClose(tabSession)
@@ -436,7 +490,10 @@ final class AppCoordinator: ObservableObject {
         pipManager.cancelStopBeforeClose(tabSession)
         pendingPiPCloseTasks.removeValue(forKey: tabSession.id)?.cancel()
         pipManager.clearActivePiP(for: tabSession)
-        _ = tabs.closeTab(tabSession, force: true)
+        // The PiP source may belong to a profile other than the one currently displayed.
+        if let manager = profileManager.tabManager(forProfileID: tabSession.profileID) {
+            _ = manager.closeTab(tabSession, force: true)
+        }
         finishTabClose(tabSession)
         diagnostics.info(
             .pip,
@@ -511,7 +568,9 @@ final class AppCoordinator: ObservableObject {
         let appIsForeground = session.appIsForeground
         let browserActive = hasStartedBrowser && route == .game
         let pipSourceID = pipManager.activePiPTabID
-        for tab in tabs.sessions {
+        // Every profile is considered so an active PiP source keeps its clock, but only the
+        // currently displayed profile's active tab is treated as the active browser tab.
+        for tab in profileManager.allSessions {
             guard !tab.isClosed else {
                 tab.mediaDetector.stopPolling()
                 continue
@@ -529,7 +588,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     var activelyPollingTabCount: Int {
-        tabs.sessions.filter { $0.mediaDetector.isPolling }.count
+        profileManager.allSessions.filter { $0.mediaDetector.isPolling }.count
     }
 
 
@@ -699,22 +758,37 @@ final class AppCoordinator: ObservableObject {
         websiteDataError = nil
         defer { isClearingWebsiteData = false }
 
-        if pipManager.activePiPTabID != nil {
+        let activeProfileID = profileManager.activeProfileID
+        // Only stop PiP when its source belongs to the account being cleared. A PiP from
+        // another profile must keep running and its WebView must stay mounted.
+        if let sourceID = pipManager.activePiPTabID,
+           profileManager.allSessions.first(where: { $0.id == sourceID })?.profileID
+               == activeProfileID {
             pipManager.exitActivePiP()
         }
         browser.resetToBlank()
         session.userExited()
-        hasStartedBrowser = false
+        // Keep the tab host mounted while another profile still provides system PiP.
+        hasStartedBrowser = pipManager.activePiPTabID != nil
         route = .home
         updateMediaScheduling()
         recovery.reset()
         audioSession.deactivate()
 
-        let result = await cookieStore.clearAll()
+        // Clearing is scoped to the active profile's persistent WebKit store. The default
+        // profile's store is WKWebsiteDataStore.default(); other profiles use their UUID.
+        let cleaner = CookieStore(dataStore: profileManager.activeRuntime.websiteDataStore)
+        let result = await cleaner.clearAll()
+        browser.cookieStore.refresh()
         switch result {
         case .success:
-            diagnostics.info(.privacy, "privacy.data_cleared", "用户确认并清除了网站数据")
-            showToast("网站数据已清除，登录状态已按网站策略退出", .info)
+            diagnostics.info(
+                .privacy,
+                "privacy.data_cleared",
+                "用户确认并清除了当前账户的网站数据",
+                ["profile": String(activeProfileID.uuidString.prefix(8))]
+            )
+            showToast("当前账户的网站数据已清除，登录状态已按网站策略退出", .info)
             return true
         case .failure(let error):
             websiteDataError = error.localizedDescription
@@ -722,6 +796,114 @@ final class AppCoordinator: ObservableObject {
             showToast("清除网站数据失败", .error)
             return false
         }
+    }
+
+    // MARK: - Browser profiles
+
+    var activeProfile: BrowserProfile { profileManager.activeProfile }
+
+    /// Name of the account that owns the current system PiP, if any. Used to explain why the
+    /// floating window belongs to another account after a switch.
+    var pipSourceProfileName: String? {
+        guard let tabID = pipManager.activePiPTabID,
+              let session = profileManager.allSessions.first(where: { $0.id == tabID }) else {
+            return nil
+        }
+        return profileManager.profile(withID: session.profileID)?.name
+    }
+
+    /// Switches accounts without touching either profile's WebViews or persisted data.
+    @discardableResult
+    func switchProfile(id: UUID) -> Bool {
+        guard id != profileManager.activeProfileID else { return true }
+        let previous = profileManager.activeProfile.name
+        let pipName = pipSourceProfileName
+        do {
+            try profileManager.switchProfile(id: id)
+        } catch {
+            showToast(error.localizedDescription, .warning)
+            return false
+        }
+        applyActiveProfileChange()
+        diagnostics.info(
+            .app,
+            "profile.switched",
+            "切换浏览器账户",
+            ["from": previous, "to": profileManager.activeProfile.name]
+        )
+        if let pipName, pipName != profileManager.activeProfile.name {
+            showToast("画中画正在「\(pipName)」账户中播放，切换账户不会中断它", .info)
+        }
+        return true
+    }
+
+    @discardableResult
+    func createProfile(
+        name: String,
+        iconName: String = "person.crop.circle"
+    ) throws -> BrowserProfile {
+        let profile = try profileManager.createProfile(name: name, iconName: iconName)
+        applyActiveProfileChange()
+        diagnostics.info(
+            .app,
+            "profile.created",
+            "创建并切换到新的浏览器账户",
+            ["name": profile.name]
+        )
+        showToast("已创建账户「\(profile.name)」", .info)
+        return profile
+    }
+
+    func renameProfile(id: UUID, name: String) throws {
+        try profileManager.renameProfile(id: id, name: name)
+        diagnostics.info(.app, "profile.renamed", "重命名浏览器账户")
+    }
+
+    func updateProfileIcon(id: UUID, iconName: String) {
+        profileManager.updateProfileIcon(id: id, iconName: iconName)
+    }
+
+    /// Deletes a non-default account. Validation happens before any observer is removed, so a
+    /// PiP-protected or default profile is rejected without disturbing live state.
+    func deleteProfile(id: UUID) async throws {
+        try profileManager.validateDeletion(id: id)
+        let activeBefore = profileManager.activeProfileID
+        let wasActive = activeBefore == id
+        if let runtime = profileManager.loadedRuntime(forProfileID: id) {
+            // Release PiP observers/thumbnails before the tab manager tears down WebViews.
+            for session in runtime.tabManager.sessions {
+                finishTabClose(session)
+            }
+        }
+        do {
+            try await profileManager.deleteProfile(id: id)
+        } catch {
+            if wasActive { applyActiveProfileChange() }
+            diagnostics.error(.app, "profile.delete_failed", error.localizedDescription)
+            throw error
+        }
+        if wasActive || profileManager.activeProfileID != activeBefore {
+            applyActiveProfileChange()
+        } else {
+            objectWillChange.send()
+        }
+        diagnostics.info(.app, "profile.deleted", "已删除浏览器账户及其本地数据")
+    }
+
+    /// Re-points the coordinator's visible surface at the newly active profile.
+    private func applyActiveProfileChange() {
+        let target = browser
+        session.resetForTabSwitch(hasLoadedPage: target.hasLoadedPage)
+        if target.isShowingBlankPage && !target.hasLoadedPage {
+            route = .home
+        } else {
+            route = .game
+            hasStartedBrowser = true
+            target.resumeRestoredPageIfNeeded()
+        }
+        updateMediaScheduling()
+        updateAudioSession()
+        objectWillChange.send()
     }
 
     // MARK: - External links
@@ -754,10 +936,16 @@ final class AppCoordinator: ObservableObject {
     func shutdown() {
         toastTask?.cancel()
         toastTask = nil
+        pendingPiPCloseTasks.values.forEach { $0.cancel() }
+        pendingPiPCloseTasks.removeAll()
         cancellables.removeAll()
+        runtimeCancellables.values.forEach { $0.forEach { $0.cancel() } }
+        runtimeCancellables.removeAll()
         network.stop()
         audioSession.deactivate()
-        browser.tearDown()
+        for manager in profileManager.allTabManagers {
+            manager.shutdown()
+        }
     }
 
     // MARK: - Wiring
@@ -844,73 +1032,36 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func wire() {
-        tabs.onSessionCreated = { [weak self] session in
-            self?.configure(session)
+        profileManager.onRuntimeCreated = { [weak self] runtime in
+            self?.wire(runtime: runtime)
         }
-        tabs.onSessionEvent = { [weak self] session, event in
-            guard let self else { return }
-            guard session === self.browser else {
-                // Log failures for background tabs without hijacking the active tab's state.
-                if case .webContentProcessTerminated = event {
-                    self.diagnostics.warning(
-                        .recovery,
-                        "webcontent.terminated.background_tab",
-                        "后台标签页 WebContent 进程终止；其他标签不受影响"
-                    )
-                }
-                return
-            }
-            self.handleBrowserEvent(event)
+        profileManager.onRuntimeRemoved = { [weak self] profileID in
+            self?.runtimeCancellables.removeValue(forKey: profileID)?.forEach { $0.cancel() }
         }
-        tabs.onMediaSnapshot = { [weak self] session, aggregate, snapshot in
-            guard let self else { return }
-            // PiP must stay bound to its source tab, even when another tab is selected.
-            pipManager.handle(aggregate: aggregate, snapshot: snapshot, from: session)
-            guard session === self.browser else { return }
-            self.handleMediaSnapshot(aggregate, snapshot: snapshot)
+        profileManager.onAnyChange = { [weak self] in
+            self?.objectWillChange.send()
         }
-        tabs.onMediaEvent = { [weak self] session, event in
-            guard let self else { return }
-            if event.name == .enterpictureinpicture {
-                self.diagnostics.info(
-                    .pip,
-                    "pip.source_bound",
-                    "媒体进入 PiP，来源标签已绑定",
-                    ["source": Self.shortTabID(session.id)]
-                )
-            }
-            pipManager.handle(event: event, from: session)
-            if event.name == .leavepictureinpicture {
-                pipManager.clearActivePiP(for: session)
-                if pipManager.pendingCloseTabIDs.contains(session.id) {
-                    self.completeDeferredPiPClose(session)
-                }
-            }
-            guard session === self.browser else { return }
-            self.handleMediaEvent(event)
-        }
-        tabs.onProbeError = { [weak self] session, message in
-            guard session === self?.browser else { return }
-            self?.diagnostics.warning(.media, "media.probe_error", message)
-        }
-        tabs.pipProtection = { [weak self] session in
+        profileManager.isPiPActiveInProfile = { [weak self] profileID in
             guard let self else { return false }
-            return pipManager.isPiPActive(for: session)
+            return self.profileManager.allSessions.contains {
+                $0.profileID == profileID && self.pipManager.isPiPActive(for: $0)
+            }
         }
-        tabs.onAnyChange = { [weak self] in
-            self?.objectWillChange.send()
+        // The default runtime and a restored non-default active runtime are both created
+        // during BrowserProfileManager.init, before this callback was installed.
+        for runtime in profileManager.loadedRuntimes {
+            wire(runtime: runtime)
         }
-        library.history.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }.store(in: &cancellables)
-        bookmarks.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }.store(in: &cancellables)
+
         settings.$requestDesktopSite
             .dropFirst()
             .sink { [weak self] enabled in
                 guard let self else { return }
-                self.tabs.applyDesktopMode(
+                self.profileManager.updateRuntimeDefaults(
+                    desktopModeEnabled: enabled,
+                    desktopViewportWidth: Int(self.settings.desktopViewportWidth)
+                )
+                self.applyDesktopModeToAllProfiles(
                     enabled: enabled,
                     viewportWidth: Int(self.settings.desktopViewportWidth),
                     reloadActive: true
@@ -925,16 +1076,17 @@ final class AppCoordinator: ObservableObject {
             .dropFirst()
             .sink { [weak self] width in
                 guard let self, self.settings.requestDesktopSite else { return }
-                self.tabs.applyDesktopMode(
+                self.profileManager.updateRuntimeDefaults(
+                    desktopModeEnabled: true,
+                    desktopViewportWidth: Int(width)
+                )
+                self.applyDesktopModeToAllProfiles(
                     enabled: true,
                     viewportWidth: Int(width),
                     reloadActive: true
                 )
             }
             .store(in: &cancellables)
-        tabs.recentlyClosed.objectWillChange.sink { [weak self] _ in
-            self?.objectWillChange.send()
-        }.store(in: &cancellables)
         pipManager.onAnyChange = { [weak self] in
             self?.objectWillChange.send()
         }
@@ -960,8 +1112,12 @@ final class AppCoordinator: ObservableObject {
         settings.$enableInPagePiPButton
             .dropFirst()
             .sink { [weak self] enabled in
-                self?.tabs.sessions.forEach { $0.mediaDetector.setInPageControlEnabled(enabled) }
-                self?.diagnostics.info(
+                guard let self else { return }
+                self.profileManager.updateRuntimeDefaults(inPageControlEnabled: enabled)
+                for manager in self.profileManager.allTabManagers {
+                    manager.sessions.forEach { $0.mediaDetector.setInPageControlEnabled(enabled) }
+                }
+                self.diagnostics.info(
                     .app,
                     "settings.inpage_pip",
                     enabled ? "页面内 PiP 控件已启用" : "页面内 PiP 控件已禁用（子 frame 下次导航后生效）"
@@ -986,13 +1142,125 @@ final class AppCoordinator: ObservableObject {
         settings.$allowLocalTestPages
             .dropFirst()
             .sink { [weak self] enabled in
-                self?.tabs.sessions.forEach { $0.updateLocalTestAccess(enabled: enabled) }
+                guard let self else { return }
+                var policy = self.profileManager.currentNavigationPolicy
+                policy.allowsLocalTestPages =
+                    enabled && FeatureFlags.localTestServerEnabled
+                self.profileManager.updateRuntimeDefaults(navigationPolicy: policy)
+                for manager in self.profileManager.allTabManagers {
+                    manager.sessions.forEach { $0.updateLocalTestAccess(enabled: enabled) }
+                }
             }
             .store(in: &cancellables)
     }
 
+    /// Binds one profile's tab manager to the shared PiP/session/diagnostics pipelines.
+    /// Re-wiring the same profile first cancels its old subscriptions, so a failed deletion
+    /// followed by a retry cannot duplicate observers.
+    private func wire(runtime: BrowserProfileRuntime) {
+        let manager = runtime.tabManager
+        runtimeCancellables.removeValue(forKey: runtime.profileID)?.forEach { $0.cancel() }
+        var bag = Set<AnyCancellable>()
+
+        manager.onSessionCreated = { [weak self] session in
+            self?.configure(session)
+        }
+        manager.sessions.forEach { configure($0) }
+        manager.onSessionEvent = { [weak self] session, event in
+            guard let self else { return }
+            guard session === self.browser else {
+                // Log failures for background tabs/profiles without hijacking the active tab.
+                if case .webContentProcessTerminated = event {
+                    self.diagnostics.warning(
+                        .recovery,
+                        "webcontent.terminated.background_tab",
+                        "后台标签页 WebContent 进程终止；其他标签不受影响"
+                    )
+                }
+                return
+            }
+            self.handleBrowserEvent(event)
+        }
+        manager.onMediaSnapshot = { [weak self] session, aggregate, snapshot in
+            guard let self else { return }
+            // PiP must stay bound to its source tab, even when another tab/profile is active.
+            pipManager.handle(aggregate: aggregate, snapshot: snapshot, from: session)
+            guard session === self.browser else { return }
+            self.handleMediaSnapshot(aggregate, snapshot: snapshot)
+        }
+        manager.onMediaEvent = { [weak self] session, event in
+            guard let self else { return }
+            if event.name == .enterpictureinpicture {
+                self.diagnostics.info(
+                    .pip,
+                    "pip.source_bound",
+                    "媒体进入 PiP，来源标签已绑定",
+                    ["source": Self.shortTabID(session.id)]
+                )
+            }
+            pipManager.handle(event: event, from: session)
+            if event.name == .leavepictureinpicture {
+                pipManager.clearActivePiP(for: session)
+                if pipManager.pendingCloseTabIDs.contains(session.id) {
+                    self.completeDeferredPiPClose(session)
+                }
+            }
+            guard session === self.browser else { return }
+            self.handleMediaEvent(event)
+        }
+        manager.onProbeError = { [weak self] session, message in
+            guard session === self?.browser else { return }
+            self?.diagnostics.warning(.media, "media.probe_error", message)
+        }
+        manager.pipProtection = { [weak self] session in
+            guard let self else { return false }
+            return pipManager.isPiPActive(for: session)
+        }
+        manager.onAnyChange = { [weak self] in
+            self?.objectWillChange.send()
+        }
+        runtime.library.history.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &bag)
+        runtime.library.bookmarks.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &bag)
+        runtime.library.recentlyClosed.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &bag)
+        runtimeCancellables[runtime.profileID] = bag
+    }
+
+    /// Desktop mode is a global setting, but only the active profile's active page reloads
+    /// immediately. Background profiles and tabs pick it up on their next navigation.
+    private func applyDesktopModeToAllProfiles(
+        enabled: Bool,
+        viewportWidth: Int,
+        reloadActive: Bool
+    ) {
+        let activeID = profileManager.activeProfileID
+        for manager in profileManager.allTabManagers {
+            manager.applyDesktopMode(
+                enabled: enabled,
+                viewportWidth: viewportWidth,
+                reloadActive: reloadActive && manager.profileID == activeID
+            )
+        }
+    }
+
     private func configure(_ session: BrowserSession) {
         pipManager.coordinator(for: session)
+        session.onCredentialPrompt = { prompt, completion in
+            Task { @MainActor in
+                CredentialPromptPresenter.present(prompt, completion: completion)
+            }
+        }
+        session.onCredentialSaved = { [weak self] host in
+            self?.showToast("已保存 \(host) 的登录信息", .info)
+        }
+        session.onCredentialFilled = { [weak self] host in
+            self?.showToast("已填充 \(host) 的已保存账号密码", .info)
+        }
     }
 
     private func handleBrowserEvent(_ event: BrowserEvent) {

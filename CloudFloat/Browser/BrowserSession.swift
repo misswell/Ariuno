@@ -35,6 +35,9 @@ enum BrowserEvent: Equatable {
 @MainActor
 final class BrowserSession: NSObject, ObservableObject, Identifiable {
     let id: UUID
+    /// Browser account that owns this tab. Every event and WebKit data access can be routed
+    /// back to the correct profile, even after the user switches to another account.
+    let profileID: UUID
     let isPrivate: Bool
     let webView: WKWebView
     let configuration: WKWebViewConfiguration
@@ -105,9 +108,22 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
     private var pendingRestoredURL: URL?
     private(set) var desktopModeEnabled = false
     private(set) var desktopViewportWidth = 1280
+    /// Optional local web-credential store. Nil keeps the current no-credential behavior used by
+    /// tests and standalone media pages.
+    let credentialStore: CredentialStore?
+    /// Called for a native save/fill confirmation. The completion must be called exactly once.
+    var onCredentialPrompt: ((CredentialPrompt, @escaping (Bool) -> Void) -> Void)?
+    var onCredentialSaved: ((String) -> Void)?
+    var onCredentialFilled: ((String) -> Void)?
+    /// A background tab never presents a credential prompt over the active tab.
+    var isActiveTab: (() -> Bool)?
+    private let remembersPasswords: () -> Bool
+    private var credentialHandler: CredentialScriptHandler?
+    private var declinedSaveKeys: Set<String> = []
 
     init(
         id: UUID = UUID(),
+        profileID: UUID = BrowserProfile.defaultID,
         navigationPolicy: NavigationPolicy = NavigationPolicy(),
         inPageControlEnabled: Bool = true,
         javaScriptCanOpenWindowsAutomatically: Bool = false,
@@ -117,12 +133,17 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         downloadManager: DownloadManager? = nil,
         desktopModeEnabled: Bool = false,
         desktopViewportWidth: Int = 1280,
+        credentialStore: CredentialStore? = nil,
+        remembersPasswords: @escaping () -> Bool = { false },
         now: @escaping () -> Date = Date.init
     ) {
         self.id = id
+        self.profileID = profileID
         self.downloadManager = downloadManager ?? DownloadManager()
         self.desktopModeEnabled = desktopModeEnabled
         self.desktopViewportWidth = min(max(desktopViewportWidth, 800), 1920)
+        self.credentialStore = credentialStore
+        self.remembersPasswords = remembersPasswords
         self.now = now
         self.lastVisitedAt = now()
         self.isPrivate = isPrivate || (injectedConfiguration?.websiteDataStore.isPersistent == false)
@@ -179,6 +200,15 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         mediaDetector.onUserScriptNeedsReinstall = { [weak self] in
             self?.installUserScripts()
         }
+        if credentialStore != nil, !isPrivate {
+            let handler = CredentialScriptHandler()
+            handler.session = self
+            configuration.userContentController.add(
+                handler,
+                name: CredentialScriptHandler.messageHandlerName
+            )
+            credentialHandler = handler
+        }
         applyDesktopMode(
             enabled: desktopModeEnabled,
             viewportWidth: self.desktopViewportWidth,
@@ -223,9 +253,22 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         if let mediaScript = mediaDetector.currentUserScript {
             controller.addUserScript(mediaScript)
         }
+        if credentialStore != nil, !isPrivate {
+            controller.addUserScript(Self.credentialUserScript())
+        }
         if desktopModeEnabled {
             controller.addUserScript(Self.desktopViewportUserScript(layoutWidth: desktopViewportWidth))
         }
+    }
+
+    /// Detects login forms and asks the native session for a save/fill confirmation. It never
+    /// reads the Keychain and never fills until the native prompt is approved.
+    static func credentialUserScript() -> WKUserScript {
+        WKUserScript(
+            source: CredentialAutofillScript.source,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
     }
 
     /// Fit-to-width desktop viewport.
@@ -305,6 +348,96 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: true
         )
+    }
+
+    // MARK: - Saved web credentials
+
+    /// Handles the credential script's lookup/submit messages. The host comes from the actual
+    /// top-level URL, never from the page-supplied payload, so a page cannot request another
+    /// site's saved password. Nothing here is written to diagnostics or logs.
+    func handleCredentialMessage(_ body: [String: Any]) {
+        guard let store = credentialStore,
+              !isPrivate,
+              remembersPasswords(),
+              (isActiveTab?() ?? true),
+              let url = webView.url,
+              let host = Self.credentialHost(for: url),
+              let type = body["type"] as? String else { return }
+
+        switch type {
+        case "lookup":
+            guard let credential = store.credential(for: host) else { return }
+            let prompt = CredentialPrompt(kind: .fill, host: host, username: credential.username)
+            onCredentialPrompt?(prompt) { [weak self] approved in
+                guard approved, let self else { return }
+                self.fill(credential)
+            }
+
+        case "submit":
+            guard let username = body["username"] as? String,
+                  let password = body["password"] as? String else { return }
+            let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedUsername.isEmpty, !password.isEmpty else { return }
+            if let existing = store.credential(for: host),
+               existing.username == trimmedUsername,
+               existing.password == password {
+                return
+            }
+            let declinedKey = host + "|" + trimmedUsername
+            guard !declinedSaveKeys.contains(declinedKey) else { return }
+            let prompt = CredentialPrompt(kind: .save, host: host, username: trimmedUsername)
+            onCredentialPrompt?(prompt) { [weak self] approved in
+                guard let self else { return }
+                guard approved else {
+                    self.declinedSaveKeys.insert(declinedKey)
+                    return
+                }
+                do {
+                    try store.save(host: host, username: trimmedUsername, password: password)
+                } catch {
+                    return
+                }
+                self.onCredentialSaved?(host)
+            }
+
+        default:
+            break
+        }
+    }
+
+    private func fill(_ credential: SavedCredential) {
+        let username = Self.javascriptStringLiteral(credential.username)
+        let password = Self.javascriptStringLiteral(credential.password)
+        let script = "window.__cfCredentialFill ? window.__cfCredentialFill(\(username), \(password)) : false;"
+        webView.evaluateJavaScript(script) { [weak self] result, _ in
+            Task { @MainActor in
+                guard let self, (result as? Bool) == true else { return }
+                self.onCredentialFilled?(credential.host)
+            }
+        }
+    }
+
+    /// Only HTTPS sites can use saved credentials. Plain HTTP is additionally allowed for the
+    /// local test server (loopback) so the developer login page can exercise the flow.
+    nonisolated static func credentialHost(for url: URL) -> String? {
+        guard let host = url.host?.lowercased(), !host.isEmpty else { return nil }
+        switch url.scheme?.lowercased() {
+        case "https":
+            return host
+        case "http" where host == "localhost" || host == "127.0.0.1" || host == "::1":
+            return host
+        default:
+            return nil
+        }
+    }
+
+    /// Produces a valid JavaScript string literal via JSON escaping. Used only for the fill call.
+    nonisolated static func javascriptStringLiteral(_ value: String) -> String {
+        guard let data = try? JSONEncoder().encode(value),
+              let literal = String(data: data, encoding: .utf8) else {
+            return "\"\""
+        }
+        return literal
     }
 
     /// Developer test-page access is a runtime switch, but only ever enabled in DEBUG builds.
@@ -590,6 +723,17 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         guard !isClosed else { return }
         isClosed = true
         cookieStore.stop()
+        if credentialHandler != nil {
+            configuration.userContentController.removeScriptMessageHandler(
+                forName: CredentialScriptHandler.messageHandlerName
+            )
+            credentialHandler = nil
+        }
+        onCredentialPrompt = nil
+        onCredentialSaved = nil
+        onCredentialFilled = nil
+        isActiveTab = nil
+        declinedSaveKeys.removeAll()
         mediaDetector.shutdown()
         webView.stopLoading()
         webView.navigationDelegate = nil

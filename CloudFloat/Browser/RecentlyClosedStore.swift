@@ -16,12 +16,18 @@ struct ClosedTabSnapshot: Codable, Identifiable, Equatable {
 final class RecentlyClosedStore: ObservableObject {
     @Published private(set) var snapshots: [ClosedTabSnapshot] = []
 
-    private let storageKey = "cf.recentlyClosedTabs.v1"
+    private let storageKey: String
     private let defaults: UserDefaults
     private let limit = 20
 
-    init(defaults: UserDefaults = .standard) {
+    /// The default browser profile keeps the legacy key; other profiles inject their
+    /// UUID-namespaced key from `BrowserProfileStore`.
+    init(
+        defaults: UserDefaults = .standard,
+        storageKey: String = BrowserProfileStore.legacyRecentlyClosedKey
+    ) {
         self.defaults = defaults
+        self.storageKey = storageKey
         load()
     }
 

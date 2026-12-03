@@ -17,15 +17,24 @@ final class BrowserTabManager: ObservableObject {
     var onAnyChange: (() -> Void)?
     var pipProtection: ((BrowserSession) -> Bool)?
 
-    let privateDataStore = WKWebsiteDataStore.nonPersistent()
+    /// Browser account this manager belongs to. Every tab it creates inherits this profile.
+    let profileID: UUID
+    /// Persistent WebKit data space for normal tabs in this profile. The default profile is
+    /// pinned to `.default()` for upgrade compatibility; other profiles use their own UUID.
+    let websiteDataStore: WKWebsiteDataStore
+    /// Private tabs in the same profile share this ephemeral store. It is never shared across
+    /// profiles.
+    let privateDataStore: WKWebsiteDataStore
     let recentlyClosed: RecentlyClosedStore
     let persistence: TabSessionStore?
-    /// One shared queue for all tabs, so switching/closing tabs never hides a download.
-    let downloadManager = DownloadManager()
+    /// One shared queue for every profile, so switching profiles/tabs never hides a download.
+    let downloadManager: DownloadManager
 
     private let navigationPolicy: NavigationPolicy
     private let inPageControlEnabled: Bool
     private let javaScriptCanOpenWindowsAutomatically: Bool
+    private let credentialStore: CredentialStore?
+    private let remembersPasswords: () -> Bool
     private var desktopModeEnabled: Bool
     private var desktopViewportWidth: Int
     private var sessionObservations: [UUID: AnyCancellable] = [:]
@@ -35,18 +44,30 @@ final class BrowserTabManager: ObservableObject {
     }
 
     init(
+        profileID: UUID = BrowserProfile.defaultID,
+        websiteDataStore: WKWebsiteDataStore = .default(),
+        privateDataStore: WKWebsiteDataStore? = nil,
+        downloadManager: DownloadManager? = nil,
         navigationPolicy: NavigationPolicy = NavigationPolicy(),
         inPageControlEnabled: Bool = true,
         javaScriptCanOpenWindowsAutomatically: Bool = true,
         desktopModeEnabled: Bool = false,
         desktopViewportWidth: Int = 1280,
+        credentialStore: CredentialStore? = nil,
+        remembersPasswords: @escaping () -> Bool = { false },
         recentlyClosed: RecentlyClosedStore? = nil,
         persistence: TabSessionStore? = nil,
         restorePersistedTabs: Bool = true
     ) {
+        self.profileID = profileID
+        self.websiteDataStore = websiteDataStore
+        self.privateDataStore = privateDataStore ?? WKWebsiteDataStore.nonPersistent()
+        self.downloadManager = downloadManager ?? DownloadManager()
         self.navigationPolicy = navigationPolicy
         self.inPageControlEnabled = inPageControlEnabled
         self.javaScriptCanOpenWindowsAutomatically = javaScriptCanOpenWindowsAutomatically
+        self.credentialStore = credentialStore
+        self.remembersPasswords = remembersPasswords
         self.desktopModeEnabled = desktopModeEnabled
         self.desktopViewportWidth = min(max(desktopViewportWidth, 800), 1920)
         self.recentlyClosed = recentlyClosed ?? RecentlyClosedStore()
@@ -215,12 +236,17 @@ final class BrowserTabManager: ObservableObject {
         schedulePersist()
     }
 
+    /// Popups (`window.open`, `target="_blank"`, login windows) inherit the source tab's
+    /// profile, WebKit data store and privacy mode. WebKit supplies the configuration, but the
+    /// store is pinned explicitly so a new window can never fall back to `.default()`.
     func createTabWithInjectedConfiguration(
         configuration: WKWebViewConfiguration,
         isPrivate: Bool,
         activate: Bool = true
     ) -> BrowserSession {
+        configuration.websiteDataStore = isPrivate ? privateDataStore : websiteDataStore
         let session = BrowserSession(
+            profileID: profileID,
             navigationPolicy: navigationPolicy,
             inPageControlEnabled: inPageControlEnabled,
             javaScriptCanOpenWindowsAutomatically: javaScriptCanOpenWindowsAutomatically,
@@ -228,7 +254,9 @@ final class BrowserTabManager: ObservableObject {
             injectedConfiguration: configuration,
             downloadManager: downloadManager,
             desktopModeEnabled: desktopModeEnabled,
-            desktopViewportWidth: desktopViewportWidth
+            desktopViewportWidth: desktopViewportWidth,
+            credentialStore: credentialStore,
+            remembersPasswords: remembersPasswords
         )
         configure(session)
         onSessionCreated?(session)
@@ -303,29 +331,41 @@ final class BrowserTabManager: ObservableObject {
         persistState()
     }
 
+    /// Tears down every tab but keeps the session array so a SwiftUI view that is still
+    /// rendering during app teardown cannot observe an empty tab manager and crash. Closed
+    /// sessions are inert and are released with the manager.
     func shutdown() {
         for session in sessions {
             session.tearDown()
         }
-        sessions = []
         sessionObservations.removeAll()
     }
 
+    /// Used only when deleting a profile: the WebViews must be released before WebKit can
+    /// remove the profile's data store.
+    func releaseSessions() {
+        shutdown()
+        sessions = []
+    }
+
     private func makeSession(isPrivate: Bool = false, id: UUID = UUID()) -> BrowserSession {
-        // Normal tabs MUST use .default(). It is the persistent store that keeps cookies,
-        // localStorage, IndexedDB and the HTTP cache across app launches and App Store
-        // updates. Only private tabs use the shared non-persistent store. Never clear this
-        // store at launch and never uninstall the app when installing a new build.
+        // Normal tabs use this profile's persistent store. The default profile is pinned to
+        // `.default()` so cookies, localStorage, IndexedDB and the HTTP cache from the
+        // pre-profile app remain visible after upgrading. Only private tabs use the
+        // profile-scoped non-persistent store. Never clear either store at launch.
         let session = BrowserSession(
             id: id,
+            profileID: profileID,
             navigationPolicy: navigationPolicy,
             inPageControlEnabled: inPageControlEnabled,
             javaScriptCanOpenWindowsAutomatically: javaScriptCanOpenWindowsAutomatically,
-            websiteDataStore: isPrivate ? privateDataStore : .default(),
+            websiteDataStore: isPrivate ? privateDataStore : websiteDataStore,
             isPrivate: isPrivate,
             downloadManager: downloadManager,
             desktopModeEnabled: desktopModeEnabled,
-            desktopViewportWidth: desktopViewportWidth
+            desktopViewportWidth: desktopViewportWidth,
+            credentialStore: credentialStore,
+            remembersPasswords: remembersPasswords
         )
         configure(session)
         onSessionCreated?(session)
@@ -333,6 +373,10 @@ final class BrowserTabManager: ObservableObject {
     }
 
     private func configure(_ session: BrowserSession) {
+        let sessionID = session.id
+        session.isActiveTab = { [weak self] in
+            self?.activeSessionID == sessionID
+        }
         session.onEvent = { [weak self, weak session] event in
             guard let self, let session else { return }
             self.onSessionEvent?(session, event)

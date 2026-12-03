@@ -83,6 +83,18 @@ final class AppSettingsToolbarTests: XCTestCase {
         XCTAssertEqual(settings.desktopViewportWidth, 1920, accuracy: 0.001)
     }
 
+    func testRememberPasswordsDefaultsOffAndPersists() {
+        let settings = AppSettings(defaults: defaults)
+        XCTAssertFalse(settings.rememberPasswords)
+
+        settings.rememberPasswords = true
+        let reloaded = AppSettings(defaults: defaults)
+        XCTAssertTrue(reloaded.rememberPasswords)
+
+        reloaded.resetToDefaults()
+        XCTAssertFalse(reloaded.rememberPasswords)
+    }
+
     func testFullscreenInsetsAreClampedOnLoad() {
         defaults.set(200.0, forKey: "cf.settings.fullscreenInsetTop")
         defaults.set(-20.0, forKey: "cf.settings.fullscreenInsetLeft")

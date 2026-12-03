@@ -24,6 +24,7 @@ final class AppSettings: ObservableObject {
         static let searchEngine = "cf.settings.searchEngine"
         static let requestDesktopSite = "cf.settings.requestDesktopSite"
         static let desktopViewportWidth = "cf.settings.desktopViewportWidth"
+        static let rememberPasswords = "cf.settings.rememberPasswords"
     }
 
     private let defaults: UserDefaults
@@ -176,6 +177,12 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Optional "记住密码": store web credentials in the local Keychain after an explicit
+    /// save prompt. Off by default; this UserDefaults flag contains no credential material.
+    @Published var rememberPasswords: Bool {
+        didSet { defaults.set(rememberPasswords, forKey: Key.rememberPasswords) }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if ProcessInfo.processInfo.arguments.contains("-CFResetFloatingBall") {
@@ -226,6 +233,8 @@ final class AppSettings: ObservableObject {
             max(defaults.object(forKey: Key.desktopViewportWidth) as? Double ?? 1280, 800),
             1920
         )
+        self.rememberPasswords =
+            defaults.object(forKey: Key.rememberPasswords) as? Bool ?? false
         #if DEBUG
         // QA-only launch flags for the desktop-rendering smoke test / screenshots. They change
         // this session's state but restore the persisted values afterwards, so a screenshot run
@@ -269,5 +278,6 @@ final class AppSettings: ObservableObject {
         allowLocalTestPages = FeatureFlags.localTestServerEnabled
         requestDesktopSite = false
         desktopViewportWidth = 1280
+        rememberPasswords = false
     }
 }

@@ -10,6 +10,7 @@ struct BrowserStartPageView: View {
     @State private var showHistory = false
     @State private var showBookmarks = false
     @State private var showDownloads = false
+    @State private var showProfiles = false
     @FocusState private var addressFieldFocused: Bool
 
     var body: some View {
@@ -55,6 +56,10 @@ struct BrowserStartPageView: View {
             DownloadsView()
                 .environmentObject(coordinator)
         }
+        .sheet(isPresented: $showProfiles) {
+            BrowserProfilePickerView()
+                .environmentObject(coordinator)
+        }
     }
 
     // MARK: - Header
@@ -73,8 +78,29 @@ struct BrowserStartPageView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                profileButton
             }
         }
+    }
+
+    private var profileButton: some View {
+        Button {
+            showProfiles = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: coordinator.activeProfile.iconName)
+                    .font(.system(size: 16, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 8)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("浏览器账户，\(coordinator.activeProfile.name)")
+        .accessibilityIdentifier("home-profile-button")
     }
 
     // MARK: - Address
