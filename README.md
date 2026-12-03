@@ -2,11 +2,11 @@
 
 Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 默认不接收、不保存账号密码或令牌，可选的本机“记住密码”仅在用户明确开启后把凭据保存在本机 Keychain（不上传、不同步、可随时删除），也不宣称已经实现或验证“后台挂机”。
 
-> **发布状态（2026-12-02）**
+> **发布状态（2026-12-03）**
 > - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
 > - TestFlight：版本 `1.2.0`、build `26` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复。
-> - App Store：`1.1` 已上线（`READY_FOR_SALE`）；`1.1` 构建通道已关闭，因此 TestFlight 使用 `1.1.1` train。
-> - App Store 版本元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写。
+> - App Store：`1.1` 已上线（`READY_FOR_SALE`）；**`1.2.0 (26)` 已提交审核**，状态 `WAITING_FOR_REVIEW`（submission `2dc57929-5a3a-4487-8932-2286af9cb855`）；发布类型为手动，审核通过后需执行 `asc versions release`。
+> - App Store 版本元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；`1.2.0` 的描述与“本次更新”已加入多账户和可选本机记住密码说明。
 > - App 隐私已发布“未收集数据”。
 >
 > **当前状态（2026-11-17）**
