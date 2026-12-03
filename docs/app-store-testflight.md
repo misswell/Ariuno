@@ -14,7 +14,7 @@
 | 分发证书 | `Apple Distribution: Guofeng Liu (U8U443D7ZL)`，证书资源 ID `J4Z29X3RMS` |
 | App Store Connect App 记录 | **已更新**：Airpip，App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`，主要语言简体中文 |
 | App Store 版本 | iOS `1.1`，状态 `READY_FOR_SALE`（已上线）；`1.1` 构建通道已关闭，新构建使用 `1.1.1` |
-| TestFlight 构建 | build `1`–`24` 均已上传并处理完成；最新 **build 25**（`1.1.1`）于 2026-12-02 处理完成（`VALID`，`usesNonExemptEncryption=false`），已加入内部组「内部测试」并开启自动通知；包含桌面版网页 fit-to-width、横竖屏重新适配与统一 UserScript 修复 |
+| TestFlight 构建 | build `1`–`25` 均已上传并处理完成；最新 **build 26**（`1.2.0`）于 2026-12-03 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复 |
 | TestFlight 内部组 | 已创建「内部测试」；`misswell@foxmail.com` 已加入并发送邀请 |
 | App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；174 个地区（不含中国大陆）；内容权利声明；审核联系人/备注 |
 | App Store 截图 | 已上传 3 张 iPhone 6.5" + 1 张 iPad 13" 截图 |
