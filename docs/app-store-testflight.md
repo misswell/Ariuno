@@ -96,7 +96,7 @@ git push origin main
 - 上传前确认归档内 `CFBundleShortVersionString`、`CFBundleVersion` 和
   `ITSAppUsesNonExemptEncryption=false`。
 
-## 0. 当前状态（2026-12-03）
+## 0. 当前状态（2026-12-04）
 
 | 项目 | 状态 |
 |---|---|
@@ -106,7 +106,7 @@ git push origin main
 | App Store 描述文件 | 已创建并安装：`Ariuno AppStore`（ID `U3V2UYVTYQ`，有效期至 2027-09-06） |
 | 分发证书 | `Apple Distribution: Guofeng Liu (U8U443D7ZL)`，证书资源 ID `J4Z29X3RMS` |
 | App Store Connect App 记录 | **已更新**：Airpip，App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`，主要语言简体中文 |
-| App Store 版本 | iOS `1.1` 已上线（`READY_FOR_SALE`）；**`1.2.0 (26)` 状态 `WAITING_FOR_REVIEW`**，submission `2dc57929-5a3a-4487-8932-2286af9cb855`，2026-12-03 提交，发布类型 `MANUAL` |
+| App Store 版本 | **iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`），submission `2dc57929-5a3a-4487-8932-2286af9cb855`；上一个线上版本 `1.1` |
 | TestFlight 构建 | build `1`–`25` 均已上传并处理完成；最新 **build 26**（`1.2.0`）于 2026-12-03 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复 |
 | TestFlight 内部组 | 已创建「内部测试」；`misswell@foxmail.com` 已加入并发送邀请 |
 | App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；174 个地区（不含中国大陆）；内容权利声明；审核联系人/备注；`1.2.0` 描述与“本次更新”已更新 |
@@ -114,7 +114,7 @@ git push origin main
 | 年龄分级 | 已声明“无限制网页访问”；最终分级以 App Store Connect 计算为准 |
 | App 隐私 | 已发布“未收集数据” |
 | App Review | **已重新提交**：2026-11-20，submission `32e8a0b7-5d87-4d17-ab9b-a2920b130e61`，build `1.0 (21)`，状态 `WAITING_FOR_REVIEW`；已附 139 秒真机录屏 `Ariuno-1.0-build15-review.mp4`；Notes 已说明该录屏拍摄于 build 15，build 16–21 仅修复 PiP 按钮安全区、全屏状态栏、恢复原版悬浮球外观和长页面顶部安全区 |
-| App Review（1.2.0） | 2026-12-03 提交，submission `2dc57929-5a3a-4487-8932-2286af9cb855`，build `26`，状态 `WAITING_FOR_REVIEW`；readiness `0 errors / 0 blocking`；审核通过后需手动发布 |
+| App Review（1.2.0） | 2026-12-03 提交，2026-12-04 审核通过；submission `2dc57929-5a3a-4487-8932-2286af9cb855`，build `26`，已手动发布，版本状态 `READY_FOR_DISTRIBUTION` |
 | Apple 网页会话 | 通过本机 Chrome 已登录（`asc web auth status` 的 CLI 会话仍未登录，不影响 API 上传） |
 
 > **当前审核（2026-11-20）**：App Store 版本 1.0 已换为 build `15`，包含单行分块玻璃控制栏、
