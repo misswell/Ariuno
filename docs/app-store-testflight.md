@@ -3,6 +3,99 @@
 本机已配置好 App Store Connect API 密钥和分发证书。以下命令不需要 App 专用密码，
 也不需要重复询问凭据。**`.p8`、证书私钥、Apple ID 密码不得打印、提交或外发。**
 
+## 快速发版流程（2026-12-03 已验证 build 26）
+
+以下流程已实际用于 `1.2.0 (26)`，TestFlight 处理结果为 `VALID`。
+不要把 `.p8`、证书私钥或 Apple ID 密码打印、提交或外发。
+
+### 1. 递增版本
+
+编辑 `project.yml`：
+
+```yaml
+MARKETING_VERSION: "1.2.0"
+CURRENT_PROJECT_VERSION: "26"
+```
+
+然后重新生成工程：
+
+```bash
+cd /Users/guofeng/Code/solo/CloudFloat
+xcodegen generate
+```
+
+### 2. 归档 Release
+
+使用文档第 0 节的 Team ID，手动 App Store 签名。归档目录放到 `/tmp`，
+不要放在工作区 `build/`（可能被清理）：
+
+```bash
+TEAM_ID="<第 0 节的 Team ID>"
+VERSION=1.2.0
+BUILD=26
+rm -rf /tmp/AriunoArchive
+mkdir -p /tmp/AriunoArchive
+
+xcodebuild -project Ariuno.xcodeproj \
+  -scheme Ariuno \
+  -configuration Release \
+  -destination 'generic/platform=iOS' \
+  -archivePath "/tmp/AriunoArchive/Ariuno-TF-${BUILD}.xcarchive" \
+  -derivedDataPath /tmp/AriunoArchive/DeviceDerivedData \
+  DEVELOPMENT_TEAM="$TEAM_ID" \
+  CODE_SIGN_STYLE=Manual \
+  CODE_SIGN_IDENTITY="Apple Distribution: Guofeng Liu ($TEAM_ID)" \
+  PROVISIONING_PROFILE_SPECIFIER="Ariuno AppStore" \
+  -allowProvisioningUpdates archive
+```
+
+成功标志：`** ARCHIVE SUCCEEDED **`。
+
+### 3. 上传 TestFlight
+
+必须同时传入归档和 `scripts/ExportOptions-appstore.plist`：
+
+```bash
+~/.appstoreconnect/upload-testflight.sh \
+  "/tmp/AriunoArchive/Ariuno-TF-${BUILD}.xcarchive" \
+  scripts/ExportOptions-appstore.plist
+```
+
+成功标志必须同时出现：
+
+```text
+Upload succeeded
+** EXPORT SUCCEEDED **
+```
+
+### 4. 等待处理并确认合规
+
+```bash
+asc builds wait --app 6835947153 --build-number "$BUILD" --platform IOS
+asc builds list --app 6835947153 --platform IOS --output table | head
+```
+
+要求：`processingState = VALID`、`usesNonExemptEncryption = false`。
+内部组「内部测试」对新 build 自动可见；外部测试才需要 Beta App Review。
+
+### 5. 提交 GitHub
+
+```bash
+git add -A
+git commit -m "Release ${VERSION} (${BUILD})"
+git push origin main
+```
+
+发版后同步更新 `README.md` 与本文档第 0 节的“最新 build”。
+
+### 常见坑
+
+- `build/` 归档可能被工作区清理，使用 `/tmp/AriunoArchive`。
+- 只传归档不传 `ExportOptions-appstore.plist` 会卡在签名/版本分析。
+- 每次上传必须使用新的 build number（当前 build 26）。
+- 上传前确认归档内 `CFBundleShortVersionString`、`CFBundleVersion` 和
+  `ITSAppUsesNonExemptEncryption=false`。
+
 ## 0. 当前状态（2026-12-02）
 
 | 项目 | 状态 |
