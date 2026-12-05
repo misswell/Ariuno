@@ -109,7 +109,7 @@ git push origin main
 | App Store 版本 | **iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`），submission `2dc57929-5a3a-4487-8932-2286af9cb855`；上一个线上版本 `1.1` |
 | TestFlight 构建 | build `1`–`25` 均已上传并处理完成；最新 **build 26**（`1.2.0`）于 2026-12-03 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复 |
 | TestFlight 内部组 | 已创建「内部测试」；`misswell@foxmail.com` 已加入并发送邀请 |
-| App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；174 个地区（不含中国大陆）；内容权利声明；审核联系人/备注；`1.2.0` 描述与“本次更新”已更新 |
+| App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；175 个地区（含中国大陆，CHN 状态 AVAILABLE）；内容权利声明；审核联系人/备注；`1.2.0` 描述与“本次更新”已更新 |
 | App Store 截图 | 已上传 3 张 iPhone 6.5" + 1 张 iPad 13" 截图 |
 | 年龄分级 | 已声明“无限制网页访问”；最终分级以 App Store Connect 计算为准 |
 | App 隐私 | 已发布“未收集数据” |

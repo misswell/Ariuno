@@ -6,7 +6,7 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 > - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
 > - TestFlight：版本 `1.2.0`、build `26` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复。
 > - App Store：**`1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`，submission `2dc57929-5a3a-4487-8932-2286af9cb855`）；上一个线上版本为 `1.1`。
-> - App Store 版本元数据、分类、年龄分级、免费价格、174 地区供应、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；`1.2.0` 的描述与“本次更新”已加入多账户和可选本机记住密码说明。
+> - App Store 版本元数据、分类、年龄分级、免费价格、175 地区供应（含中国大陆）、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；`1.2.0` 的描述与“本次更新”已加入多账户和可选本机记住密码说明。
 > - App 隐私已发布“未收集数据”。
 >
 > **当前状态（2026-11-17）**
