@@ -318,7 +318,6 @@ struct BrowserView: View {
         HStack(spacing: 8) {
             compactBackButton
             compactAddressPill
-            compactProfileButton
             compactTabsButton
             compactMoreButton
         }
@@ -427,33 +426,6 @@ struct BrowserView: View {
         .shadow(color: .black.opacity(0.18), radius: 9, y: 3)
     }
 
-    private var compactProfileButton: some View {
-        Button {
-            activeSheet = .profiles
-        } label: {
-            Image(systemName: coordinator.activeProfile.iconName)
-                .font(.system(size: barIconSize, weight: .semibold))
-                .frame(width: barSegmentSize, height: barSegmentSize)
-                .contentShape(Rectangle())
-                .liquidGlass(
-                    cornerRadius: compactChrome ? 12 : 14,
-                    tint: .black.opacity(0.44),
-                    interactive: true
-                )
-                .shadow(color: .black.opacity(0.18), radius: 9, y: 3)
-                .overlay(alignment: .topTrailing) {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 7, height: 7)
-                        .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 1))
-                        .padding(6)
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("浏览器账户，\(coordinator.activeProfile.name)")
-        .accessibilityIdentifier("browser-profile-button")
-    }
-
     private var compactTabsButton: some View {
         Button {
             activeSheet = .tabs
@@ -486,6 +458,31 @@ struct BrowserView: View {
                 collapseToolbarToBall()
             } label: {
                 Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
+            }
+            Menu {
+                if coordinator.isAnyPiPActive {
+                    Button {
+                        coordinator.exitActivePictureInPicture()
+                    } label: {
+                        Label("退出画中画", systemImage: "pip.exit")
+                    }
+                } else {
+                    Button {
+                        Task { @MainActor in
+                            _ = await coordinator.requestPictureInPicture()
+                        }
+                    } label: {
+                        Label("进入画中画", systemImage: "pip.enter")
+                    }
+                    .disabled(coordinator.browser.isShowingBlankPage)
+                }
+                Button {
+                    activeSheet = .status
+                } label: {
+                    Label("画中画状态", systemImage: "waveform.path.ecg")
+                }
+            } label: {
+                Label("画中画", systemImage: "pip")
             }
             Button {
                 guard let url = coordinator.browser.currentURL,
@@ -534,6 +531,14 @@ struct BrowserView: View {
                 coordinator.openHome()
             } label: {
                 Label("主页", systemImage: "house")
+            }
+            Button {
+                activeSheet = .profiles
+            } label: {
+                Label(
+                    "浏览器账户",
+                    systemImage: coordinator.profileUnlock.isUnlocked ? "person.2" : "lock"
+                )
             }
             Button(role: .destructive) {
                 showExitConfirmation = true

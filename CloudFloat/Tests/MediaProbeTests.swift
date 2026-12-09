@@ -78,6 +78,22 @@ final class MediaProbeTests: XCTestCase {
         XCTAssertEqual(snapshot?.receivedAt, receivedAt)
     }
 
+    func testWebSocketOriginsAreNormalizedButNeverLeakPaths() {
+        XCTAssertEqual(
+            MediaFrameSnapshot.sanitizedOrigin("ws://127.0.0.1:8080/runtime?token=secret"),
+            "http://127.0.0.1:8080"
+        )
+        XCTAssertEqual(
+            MediaFrameSnapshot.sanitizedOrigin("wss://example.com/socket/path"),
+            "https://example.com"
+        )
+        XCTAssertEqual(
+            MediaFrameSnapshot.sanitizedOrigin("ftp://example.com/file"),
+            "opaque"
+        )
+        XCTAssertEqual(MediaFrameSnapshot.sanitizedOrigin(nil), "opaque")
+    }
+
     func testSnapshotRequiresFrameIDAndSnapshotType() {
         let noFrame = snapshotWire(frameID: "")
         XCTAssertNil(MediaFrameSnapshot(wire: noFrame, receivedAt: receivedAt))

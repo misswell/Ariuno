@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// Central feature switches and safety-relevant limits.
 ///
@@ -28,6 +29,65 @@ enum FeatureFlags {
     static let diagnosticsCapacity = 800
     static let maxTrackedFrames = 24
     static let maxVideosPerFrame = 8
+
+    /// A/B experiment for `WKPreferences.inactiveSchedulingPolicy`. This only controls what
+    /// WebKit does to a web view that is idle and detached from all windows; it does not grant
+    /// iOS background execution. The default is WebKit's suspend policy.
+    enum InactiveSchedulingExperiment: String, CaseIterable {
+        case suspend
+        case throttle
+        case none
+
+        var displayName: String {
+            switch self {
+            case .suspend: return "挂起（系统默认）"
+            case .throttle: return "节流"
+            case .none: return "不降频（实验）"
+            }
+        }
+
+        var preferenceValue: WKPreferences.InactiveSchedulingPolicy {
+            switch self {
+            case .suspend: return .suspend
+            case .throttle: return .throttle
+            case .none: return .none
+            }
+        }
+
+        /// Stable diagnostic label for the policy that a web view actually received.
+        static func name(for policy: WKPreferences.InactiveSchedulingPolicy) -> String {
+            switch policy {
+            case .suspend: return "suspend"
+            case .throttle: return "throttle"
+            case .none: return "none"
+            @unknown default: return "unknown"
+            }
+        }
+    }
+
+    /// Debug launch argument `-CFInactiveScheduling suspend|throttle|none`; production keeps
+    /// the WebKit default unless a future product decision explicitly changes it.
+    static var inactiveSchedulingExperiment: InactiveSchedulingExperiment {
+        #if DEBUG
+        return inactiveSchedulingExperiment(from: ProcessInfo.processInfo.arguments)
+        #endif
+        return .suspend
+    }
+
+    /// Parses the debug A/B switch without reading global process state. Keeping this pure
+    /// makes the launch-argument contract testable while production still fails closed to
+    /// WebKit's default.
+    static func inactiveSchedulingExperiment(
+        from arguments: [String]
+    ) -> InactiveSchedulingExperiment {
+        guard let index = arguments.firstIndex(of: "-CFInactiveScheduling"),
+              arguments.indices.contains(index + 1),
+              let value = InactiveSchedulingExperiment(rawValue: arguments[index + 1])
+        else {
+            return .suspend
+        }
+        return value
+    }
 
     /// Foreground-only, low-frequency native probe refresh. Event-driven JS messages do the
     /// real work; this is only a safety net and must be suspended in the background.

@@ -48,7 +48,9 @@ xcodebuild -project Ariuno.xcodeproj -scheme Ariuno -configuration Debug \
   -derivedDataPath build/DerivedData test
 ```
 
-结果：**142 tests, 0 failures, TEST SUCCEEDED**（2026-11-16）。测试覆盖：
+结果（历史基线，2026-11-16）：**142 tests, 0 failures, TEST SUCCEEDED**。当前实现已扩展，
+2026-12-09 全量为 361 项、5 跳过、16 条 Keychain `-34018` 失败记录（11 个测试）；Web PiP
+57 项全部通过。下文 142 项仅保留为当时证据，不代表当前测试数量。当时的覆盖：
 
 - `MediaProbeIntegrationTests`：本地 `native-video.html` 的 WKWebView 脚本消息、媒体播放事件、Canvas 分类、跨域 iframe 独立上报、禁用页面内控件；
 - `LoginPopupIntegrationTests`：本地登录弹窗样例能打开 Popup WKWebView，关闭弹窗不重建/刷新主 WebView；
@@ -60,6 +62,19 @@ xcodebuild -project Ariuno.xcodeproj -scheme Ariuno -configuration Debug \
 - `SessionPersistenceTests`：T09 跨 BrowserSession 的 WebKit Cookie 持久化；T11 SwiftUI host 重建/首页往返后同一 WebView 与页面 JS 状态。
 
 完整清单见 [qa-matrix.md](qa-matrix.md) 和 [implementation-report.md](implementation-report.md)。
+
+### 3.1.1 整页 PiP（Web PiP Engine，2026-12-09）
+
+本轮新增的整页 PiP 可行性结论仅限工程与模拟器层面：
+
+- `WKWebView.takeSnapshot` 能稳定产出原视口图像；`CVPixelBufferPool`/`CMSampleBuffer`/`AVSampleBufferDisplayLayer`
+  管线在单元测试与真实 `WKWebView` 集成测试中通过；
+- 本地 `cloud-session-lab.html` 证明：真实 JS 心跳、WebSocket tick/ack、Canvas 帧、排队→游戏切换可在
+  同一个 `WKWebView` 内完成，无需刷新；
+- 模拟器 `AVPictureInPictureController.isPictureInPictureSupported() == false`，**系统浮窗不可验证**；
+- iPhone 15 Pro 本轮 `unavailable`，后台连续性、`.none` 调度策略效果、真实云游戏均**未验证**。
+
+因此本节不改变总报告结论：可以证明“管线与页面执行在工程/模拟器层面成立”，不能证明“真机后台挂机”。
 
 ### 3.2 官方入口的未登录静态 HTTP 探测
 

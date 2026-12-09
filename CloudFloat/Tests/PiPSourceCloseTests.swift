@@ -134,6 +134,26 @@ final class PiPSourceCloseTests: XCTestCase {
         XCTAssertTrue(codes.contains("pip.close_completed"))
     }
 
+    func testExitingFromAnotherTabStopsTheActiveSource() {
+        let source = coordinator.tabs.activeSession
+        enterPiP(on: source)
+        coordinator.createTab(url: URL(string: "https://example.com/other")!)
+        let other = coordinator.browser
+        coordinator.activateTab(other)
+
+        XCTAssertTrue(coordinator.isAnyPiPActive)
+        XCTAssertFalse(coordinator.pipManager.isPiPActive(for: other))
+
+        coordinator.exitActivePictureInPicture()
+
+        XCTAssertFalse(coordinator.isAnyPiPActive)
+        XCTAssertNil(coordinator.pipManager.activePiPTabID)
+        XCTAssertEqual(coordinator.tabs.activeSessionID, other.id)
+        XCTAssertFalse(source.isClosed)
+        XCTAssertFalse(other.isClosed)
+        XCTAssertEqual(coordinator.activelyPollingTabCount, 1)
+    }
+
     private var codes: [String] {
         coordinator.diagnostics.events.map(\.code)
     }

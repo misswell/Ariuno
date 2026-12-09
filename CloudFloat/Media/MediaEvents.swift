@@ -198,10 +198,17 @@ struct MediaFrameSnapshot: Codable, Equatable, Identifiable {
         guard let raw, let url = URL(string: raw), let scheme = url.scheme?.lowercased() else {
             return "opaque"
         }
-        guard scheme == "http" || scheme == "https" else { return "opaque" }
+        // WebSocket endpoints report `ws:`/`wss:` from `URL.origin`. Normalize them to their
+        // HTTP equivalents so diagnostics keep the host but never the path or query.
+        let normalizedScheme: String
+        switch scheme {
+        case "http", "ws": normalizedScheme = "http"
+        case "https", "wss": normalizedScheme = "https"
+        default: return "opaque"
+        }
         guard let host = url.host, !host.isEmpty else { return "opaque" }
         let port = url.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)"
+        return "\(normalizedScheme)://\(host)\(port)"
     }
 }
 

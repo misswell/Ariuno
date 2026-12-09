@@ -25,6 +25,7 @@ final class AppSettings: ObservableObject {
         static let requestDesktopSite = "cf.settings.requestDesktopSite"
         static let desktopViewportWidth = "cf.settings.desktopViewportWidth"
         static let rememberPasswords = "cf.settings.rememberPasswords"
+        static let pipMode = "cf.settings.pipMode"
     }
 
     private let defaults: UserDefaults
@@ -142,6 +143,12 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(enableBackgroundAudio, forKey: Key.enableBackgroundAudio) }
     }
 
+    /// User-selected PiP route. `.automatic` keeps HTML5 video PiP as the first choice and
+    /// falls back to whole-page snapshot PiP only when the page cannot provide video PiP.
+    @Published var pipMode: PiPMode {
+        didSet { defaults.set(pipMode.rawValue, forKey: Key.pipMode) }
+    }
+
     @Published var verboseDiagnostics: Bool {
         didSet { defaults.set(verboseDiagnostics, forKey: Key.verboseDiagnostics) }
     }
@@ -217,6 +224,9 @@ final class AppSettings: ObservableObject {
             defaults.object(forKey: Key.enableInPagePiPButton) as? Bool ?? true
         self.enableBackgroundAudio =
             defaults.object(forKey: Key.enableBackgroundAudio) as? Bool ?? true
+        self.pipMode = PiPMode(
+            rawValue: defaults.string(forKey: Key.pipMode) ?? ""
+        ) ?? .automatic
         self.verboseDiagnostics =
             defaults.object(forKey: Key.verboseDiagnostics) as? Bool ?? FeatureFlags.isDebugBuild
         self.allowLocalTestPages =

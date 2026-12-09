@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import SwiftUI
+import WebKit
 
 struct DiagnosticsEnvironment: Codable, Equatable {
     let appVersion: String
@@ -15,8 +16,66 @@ struct DiagnosticsEnvironment: Codable, Equatable {
 struct DiagnosticsExportPayload: Codable {
     let environment: DiagnosticsEnvironment
     let session: SessionDiagnosticsSnapshot?
+    let webPagePiP: WebPagePiPExportSnapshot?
     let privacyNotice: String
     let events: [DiagnosticEvent]
+}
+
+/// Evidence for the whole-page PiP session, exported so a device run can be judged from
+/// numbers rather than from "the floating window appeared". Every field here is measured.
+struct WebPagePiPExportSnapshot: Codable, Equatable {
+    let state: String
+    let schedulingPolicy: String
+    let pipMode: String
+    let startedAt: Date?
+    let totalDuration: TimeInterval
+    let backgroundDuration: TimeInterval
+    let lastFrameAt: Date?
+    let lastHeartbeatAt: Date?
+    let lastWebSocketMessageAt: Date?
+    let heartbeatCount: Int
+    let maximumHeartbeatGap: TimeInterval
+    let framesEnqueued: Int
+    let framesDroppedForBackpressure: Int
+    let averageFramesPerSecond: Double
+    let uniqueFrameSignatures: Int
+    let webSocketOpenCount: Int
+    let webSocketMessageCount: Int
+    let webSocketSentCount: Int
+    let processTerminationCount: Int
+    let recoveryCount: Int
+    let memoryFootprintBytes: UInt64
+    let peakMemoryFootprintBytes: UInt64
+    let lastError: String?
+
+    init(metrics: WebPagePiPMetrics, state: WebPagePiPSessionState,
+         schedulingPolicy: WKPreferences.InactiveSchedulingPolicy, pipMode: PiPMode) {
+        self.state = state.displayText
+        self.schedulingPolicy = FeatureFlags.InactiveSchedulingExperiment.name(
+            for: schedulingPolicy
+        )
+        self.pipMode = pipMode.rawValue
+        startedAt = metrics.startedAt
+        totalDuration = metrics.totalDuration
+        backgroundDuration = metrics.backgroundDuration
+        lastFrameAt = metrics.lastFrameAt
+        lastHeartbeatAt = metrics.lastHeartbeatAt
+        lastWebSocketMessageAt = metrics.lastWebSocketMessageAt
+        heartbeatCount = metrics.heartbeatCount
+        maximumHeartbeatGap = metrics.maximumHeartbeatGap
+        framesEnqueued = metrics.framesEnqueued
+        framesDroppedForBackpressure = metrics.framesDroppedForBackpressure
+        averageFramesPerSecond = metrics.averageFramesPerSecond
+        uniqueFrameSignatures = metrics.uniqueFrameSignatures
+        webSocketOpenCount = metrics.webSocketOpenCount
+        webSocketMessageCount = metrics.webSocketMessageCount
+        webSocketSentCount = metrics.webSocketSentCount
+        processTerminationCount = metrics.processTerminationCount
+        recoveryCount = metrics.recoveryCount
+        memoryFootprintBytes = metrics.memoryFootprintBytes
+        peakMemoryFootprintBytes = metrics.peakMemoryFootprintBytes
+        lastError = metrics.lastError
+    }
 }
 
 enum DiagnosticsExportFormat: String, CaseIterable, Identifiable {
@@ -58,10 +117,15 @@ enum ExportDiagnostics {
         )
     }
 
-    static func jsonData(events: [DiagnosticEvent], session: SessionDiagnosticsSnapshot?) throws -> Data {
+    static func jsonData(
+        events: [DiagnosticEvent],
+        session: SessionDiagnosticsSnapshot?,
+        webPagePiP: WebPagePiPExportSnapshot? = nil
+    ) throws -> Data {
         let payload = DiagnosticsExportPayload(
             environment: environment(),
             session: session,
+            webPagePiP: webPagePiP,
             privacyNotice: FeatureFlags.privacyStatement,
             events: events
         )
@@ -71,7 +135,11 @@ enum ExportDiagnostics {
         return try encoder.encode(payload)
     }
 
-    static func textReport(events: [DiagnosticEvent], session: SessionDiagnosticsSnapshot?) -> String {
+    static func textReport(
+        events: [DiagnosticEvent],
+        session: SessionDiagnosticsSnapshot?,
+        webPagePiP: WebPagePiPExportSnapshot? = nil
+    ) -> String {
         let env = environment()
         let formatter = ISO8601DateFormatter()
         var lines: [String] = []
@@ -107,6 +175,33 @@ enum ExportDiagnostics {
             }
             lines.append("")
         }
+        if let webPagePiP {
+            lines.append("Web Page PiP")
+            lines.append("------------")
+            lines.append("State: \(webPagePiP.state)")
+            lines.append("Mode: \(webPagePiP.pipMode)")
+            lines.append("Inactive scheduling policy: \(webPagePiP.schedulingPolicy)")
+            lines.append(String(format: "Total duration: %.1f s", webPagePiP.totalDuration))
+            lines.append(String(format: "Background duration: %.1f s", webPagePiP.backgroundDuration))
+            lines.append("Heartbeats: \(webPagePiP.heartbeatCount)")
+            lines.append(String(
+                format: "Max heartbeat gap: %.2f s",
+                webPagePiP.maximumHeartbeatGap
+            ))
+            lines.append("Frames enqueued: \(webPagePiP.framesEnqueued)")
+            lines.append(String(format: "Average FPS: %.2f", webPagePiP.averageFramesPerSecond))
+            lines.append("Unique frame signatures: \(webPagePiP.uniqueFrameSignatures)")
+            lines.append("Frames dropped (backpressure): \(webPagePiP.framesDroppedForBackpressure)")
+            lines.append("WebSocket open: \(webPagePiP.webSocketOpenCount)")
+            lines.append("WebSocket messages received: \(webPagePiP.webSocketMessageCount)")
+            lines.append("WebSocket messages sent: \(webPagePiP.webSocketSentCount)")
+            lines.append("Process terminations: \(webPagePiP.processTerminationCount)")
+            lines.append("Recoveries: \(webPagePiP.recoveryCount)")
+            lines.append("Memory: \(webPagePiP.memoryFootprintBytes / 1_048_576) MB")
+            lines.append("Peak memory: \(webPagePiP.peakMemoryFootprintBytes / 1_048_576) MB")
+            lines.append("Last error: \(webPagePiP.lastError ?? "-")")
+            lines.append("")
+        }
         lines.append("Events (\(events.count))")
         lines.append("-----------------")
         for event in events {
@@ -126,14 +221,15 @@ enum ExportDiagnostics {
     static func writeTemporaryFile(
         events: [DiagnosticEvent],
         session: SessionDiagnosticsSnapshot?,
+        webPagePiP: WebPagePiPExportSnapshot? = nil,
         format: DiagnosticsExportFormat
     ) throws -> URL {
         let data: Data
         switch format {
         case .json:
-            data = try jsonData(events: events, session: session)
+            data = try jsonData(events: events, session: session, webPagePiP: webPagePiP)
         case .text:
-            data = Data(textReport(events: events, session: session).utf8)
+            data = Data(textReport(events: events, session: session, webPagePiP: webPagePiP).utf8)
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

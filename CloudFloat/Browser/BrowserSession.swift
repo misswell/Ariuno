@@ -42,6 +42,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
     let webView: WKWebView
     let configuration: WKWebViewConfiguration
     let mediaDetector: MediaDetector
+    let runtimeMonitor: WebPageRuntimeMonitor
     let cookieStore: CookieStore
     /// App-wide download queue. Injected so every tab reports into the same Downloads UI.
     let downloadManager: DownloadManager
@@ -135,6 +136,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         desktopViewportWidth: Int = 1280,
         credentialStore: CredentialStore? = nil,
         remembersPasswords: @escaping () -> Bool = { false },
+        inactiveSchedulingPolicy: WKPreferences.InactiveSchedulingPolicy? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.id = id
@@ -155,6 +157,9 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         }
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
         configuration.preferences.isElementFullscreenEnabled = true
+        configuration.preferences.inactiveSchedulingPolicy =
+            inactiveSchedulingPolicy
+            ?? FeatureFlags.inactiveSchedulingExperiment.preferenceValue
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         // The content mode must be set on the configuration *before* the web view is created.
         // Runtime changes are applied per navigation by BrowserNavigationDelegate because
@@ -172,6 +177,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
             inPageControlEnabled: inPageControlEnabled,
             now: now
         )
+        self.runtimeMonitor = WebPageRuntimeMonitor(configuration: configuration, now: now)
         self.webView = BrowserWebView(frame: .zero, configuration: configuration)
         self.cookieStore = CookieStore(dataStore: configuration.websiteDataStore, now: now)
         self.navigationPolicy = navigationPolicy
@@ -215,6 +221,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
             reload: false
         )
         mediaDetector.attach(webView: webView)
+        runtimeMonitor.attach(webView: webView)
         cookieStore.start()
         observeWebView()
         observeScrollDirection()
@@ -250,6 +257,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
     private func installUserScripts() {
         let controller = configuration.userContentController
         controller.removeAllUserScripts()
+        controller.addUserScript(WebPageRuntimeMonitor.makeUserScript())
         if let mediaScript = mediaDetector.currentUserScript {
             controller.addUserScript(mediaScript)
         }
@@ -520,6 +528,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         lastNavigationFailure = nil
         loadGeneration += 1
         mediaDetector.clearFrames(reason: "user-navigation")
+        runtimeMonitor.reset(reason: "user-navigation")
         webView.load(URLRequest(
             url: url,
             cachePolicy: .useProtocolCachePolicy,
@@ -536,6 +545,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         lastNavigationFailure = nil
         loadGeneration += 1
         mediaDetector.clearFrames(reason: "user-reload")
+        runtimeMonitor.reset(reason: "user-reload")
         webView.reload()
         _ = url
     }
@@ -573,6 +583,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         pageTitle = ""
         loadGeneration += 1
         mediaDetector.clearFrames(reason: "user-exit")
+        runtimeMonitor.reset(reason: "user-exit")
         mediaDetector.stopPolling()
         webView.load(URLRequest(url: URL(string: "about:blank")!))
     }
@@ -596,6 +607,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         setScrollingDown(false)
         setAtTop(true)
         mediaDetector.clearFrames(reason: "navigation-started")
+        runtimeMonitor.reset(reason: "navigation-started")
         onEvent?(.loadStarted)
     }
 
@@ -642,6 +654,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         isLoading = false
         hasCommittedPage = false
         mediaDetector.clearFrames(reason: "webcontent-terminated")
+        runtimeMonitor.reset(reason: "webcontent-terminated")
         hasRequestedInitialLoad = true
         sessionEnded = false
         onEvent?(.webContentProcessTerminated)
@@ -735,6 +748,7 @@ final class BrowserSession: NSObject, ObservableObject, Identifiable {
         isActiveTab = nil
         declinedSaveKeys.removeAll()
         mediaDetector.shutdown()
+        runtimeMonitor.shutdown()
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil

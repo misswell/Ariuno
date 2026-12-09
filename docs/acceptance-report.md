@@ -22,7 +22,7 @@
 - 浏览器核心 **17 个 Swift 文件 / 2,889 行 / 136 KB**（目标 10～20 个文件，达标）。
 - 自动化测试 **233 项全部通过**（0 failures），其中相对 159 项基线新增 63 项浏览器/标签/PiP 生命周期测试。
 - 另有 **13 项 XCUITest**：11 项在模拟器上真实点击 UI 并通过（起始页入口、新建标签页/标签计数、标签页返回主页、书签/历史面板、地址栏输入 example.com 后出现真实 WKWebView、历史地址建议、终止并重启后恢复标签元数据、单行控制栏原地编辑、全屏与退出全屏、工具栏收起为悬浮球并展开、横屏后悬浮球保持原边）；2 项设备专用测试在模拟器跳过。
-- Release Archive + IPA 导出成功：**IPA 723,820 字节（0.70 MB）**，`.app` 1.7 MB，主可执行文件 1,657,200 字节，Assets.car 76 KB。
+- Release Archive + IPA 导出成功（历史基线）：**IPA 723,820 字节（0.70 MB）**，`.app` 1.7 MB，主可执行文件 1,657,200 字节，Assets.car 76 KB；Web PiP 当前产物见 §10。
 - 真机：最新 Debug 包已安装到 iPhone 15 Pro；设备锁定，无法启动，故**新架构真机 PiP 标签切换矩阵 UNVERIFIED**。
 - 历史真机 PiP 证据（重构前构建）仍保留：T01/T02/T03/T09 PASS；T04/T05 FAIL（服务器 -1022 空闲断开，未绕过）。
 
@@ -44,7 +44,7 @@
 | 真机 PiP | **UNVERIFIED（本轮）**：包已安装，设备锁定无法启动；矩阵 A–J 未执行 | 见 §6；历史构建证据见 `real-device-verification.md` |
 | 后台行为 | 进入后台停止全部探测定时器，不停止 PiP、不销毁来源 WebView；音频按全局 PiP 保持 | `MediaSchedulingTests`（后台/前台/PiP 全局状态）；`handleScenePhase` |
 | 内存 | 10 标签常驻：**81.2 MB**（模拟器 Debug footprint）；关闭 10 标签：43.7 → 43.9 MB（WebKit 进程内存不计入 App footprint） | `BrowserPerformanceTests` 实测输出 |
-| IPA | **723,820 字节（0.70 MB）** | `build/ipa/Ariuno.ipa` |
+| IPA（历史基线） | **723,820 字节（0.70 MB）** | `build/ipa/Ariuno.ipa`；当前 Web PiP IPA 见 §10 |
 | Build | Release Archive **SUCCEEDED**，Export **SUCCEEDED** | `build/Ariuno.xcarchive`、`build/ipa` |
 | UI 功能测试（模拟器） | **5/5 PASS**：起始页入口、新标签仍为首页、标签面板计数、地址栏导航、重启恢复标签 | `CloudFloat/UITests/BrowserUITests.swift`，scheme `AriunoUITests` |
 
@@ -52,7 +52,7 @@
 
 | 项目 | 大小 |
 |---|---:|
-| IPA 下载包 | 723,820 字节（0.70 MB） |
+| IPA 下载包（历史基线） | 723,820 字节（0.70 MB） |
 | Ariuno.app | 1.7 MB（`du`） |
 | 主可执行文件 | 1,657,200 字节（1.58 MB） |
 | Assets.car | 76 KB |
@@ -63,7 +63,7 @@
 首次测量（未排除 QA 资源、未开启 `-Osize`）为 IPA 2,943,829 字节（2.81 MB）。优化动作：
 1. Release 使用 `SWIFT_OPTIMIZATION_LEVEL=-Osize` + wholemodule + strip；
 2. 通过 `EXCLUDED_SOURCE_FILE_NAMES` 将 QA 专用 `TestPages/`（2.1 MB 视频）排除出 Release；
-结果是 IPA 降至 0.70 MB，且未删除任何用户功能。
+当时结果是 IPA 降至 0.70 MB，且未删除任何用户功能；Web PiP 版本的当前体积见 §10。
 
 ### 1.2 性能（模拟器 Debug，仅数据层/容器）
 
@@ -437,3 +437,17 @@ xcrun xctrace export --input build/evidence/ariuno-pip.trace \
 PiP 播放 5 分钟 CPU/内存、关闭标签后内存回落。
 
 辅助脚本：`scripts/device-verification.sh <UDID> [install|ui-tests|launch-trace|load-trace|all]`。
+
+## 10. Web PiP Engine 更新（2026-12-09）
+
+- 新增整页 PiP 完整管线与统一会话管理，详细架构、修改文件、系统 API 与测试证据见
+  [web-pip-engine.md](web-pip-engine.md)。本文前文的“233 / 222 项”和“仅 HTML5 PiP”结论为
+  历史快照，不再是当前实现状态。
+- 当前单元测试：**361 项，5 跳过，16 条 Keychain `-34018` 失败记录（11 个测试）**；干净
+  `HEAD` 同样失败。Web PiP 相关套件 57 项全部通过，并新增后台计时清理与启动竞态回归测试。
+- XCUITest：24 项；模拟器全量运行 2 项设备专用测试跳过、**0 失败**。真机 UI 仍为 **UNVERIFIED**。
+- 验收项：T13 整页 PiP 系统浮窗 **UNVERIFIED（真机）**；T14 三模式/统一会话为
+  **PARTIAL**（自动化通过，真机未验证）；T15 调度策略 A/B **UNVERIFIED（无真机数据）**；
+  T16 云游戏排队→游戏为 **PARTIAL**（本地通用测试页通过，真实站点未验证）。
+- 模拟器不支持系统 PiP，iPhone 15 Pro 本轮不可用；后台运行时间、真实 JS/WebSocket
+  后台连续性、系统浮窗画面、真机内存/CPU 均未取得真机证据，不得标记 PASS。

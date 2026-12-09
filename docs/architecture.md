@@ -1,7 +1,7 @@
 # Ariuno 架构说明
 
 - 平台：iOS 17.0+，Swift 5 语言模式，SwiftUI + WebKit + AVKit/AVFoundation。
-- 目标：在官方网页内完成登录/游玩，通过网页 HTML5 PiP 提供系统浮窗，并如实观测/诊断“PiP、媒体实时性、服务器会话”三层状态。
+- 目标：在官方网页内完成登录/游玩，通过网页 HTML5 PiP 或“整个网页”SampleBuffer PiP 提供系统浮窗，并如实观测/诊断“PiP、媒体实时性、服务器会话”三层状态。
 - 非目标：自动战斗、自动点击、伪后台、私有 API、绕过登录/反作弊/DRM、保证服务器会话持续。
 
 ## 1. 总览
@@ -22,10 +22,13 @@ AppCoordinator (@MainActor, composition root)
 │   │   ├── BrowserNavigationDelegate / BrowserUIDelegate
 │   │   ├── CookieStore (counts only)
 │   │   ├── MediaDetector (JS bridge)
+│   │   ├── WebPageRuntimeMonitor (心跳/WebSocket/网络/进程)
 │   │   └── DownloadManager
 │   ├── TabSessionStore（版本化 tabs-v1.json）
 │   └── RecentlyClosedStore
-├── PiPManager（全局 PiP 来源 + 控制器表 + 待关闭集合）
+├── PiPManager（全局 PiP 来源 + 视频控制器表 + 网页会话表 + 待关闭集合）
+│   ├── WebPictureInPictureCoordinator（HTML5 video PiP）
+│   └── WebPagePictureInPictureSession（整页 SampleBuffer PiP）
 ├── TabThumbnailCache（Caches/Ariuno/TabThumbnails）
 ├── BrowserLibraryStore（BookmarkStore + HistoryStore）
 ├── SessionMonitor (SessionStateMachine, timers, lifecycle/network)
@@ -203,7 +206,89 @@ AppCoordinator (@MainActor, composition root)
 
 - `FeatureFlags.nativeMediaPipelineEnabled == false`；
 - `startNativePictureInPicture()` 总是抛出 `notImplemented`；
-- 状态固定为 `Not Feasible`：缺少官方授权/文档化的独立可解码实时流、输入通道与会话一致性；不使用 `AVSampleBufferDisplayLayer` 作为 WebView 屏幕抓取，不使用私有 API。
+- 状态固定为 `Not Feasible`：缺少官方授权/文档化的独立可解码实时流、输入通道与会话一致性；不接入页面之外的私有媒体流，不使用私有 API。
+
+注意：M4 指“绕过页面、直接消费官方独立媒体流”。它与 3.5 的整页 PiP 不同——整页 PiP 只是把**用户正在看的原 WebView 视口**转成视频帧，不解析、不代理、不重编码页面的媒体流。
+
+### 3.5 整页 PiP（Web PiP Engine）
+
+目标：让没有 `<video>` 或禁止 HTML5 PiP 的页面（队列页、Canvas/WebGL 游戏、纯 DOM 控制台）也能进入系统 PiP，同时**不创建第二个 WebView、不刷新页面、不切换账户数据空间**。
+
+```text
+原 WKWebView（唯一页面实例，账户/Cookie/标签不变）
+   │ WKWebView.takeSnapshot（主线程定时，自适应 2–8 fps）
+   ▼
+UIImage ──► WebPiPFrameConverter ──► CVPixelBufferPool（BGRA, 固定尺寸, IOSurface）
+                                      │
+                                      ▼
+                              CMSampleBuffer（真实拍摄时间 PTS）
+                                      │
+                                      ▼
+                    AVSampleBufferDisplayLayer（挂在 16pt 隐藏宿主视图）
+                                      │
+                                      ▼
+                    AVPictureInPictureController（sampleBuffer ContentSource）
+```
+
+关键点：
+
+- **不重建页面**：`WebPagePictureInPictureSession` 持有原 `BrowserSession.webView`；所有标签的 WebView 在 `BrowserTabHostView` 中始终挂载，只改 `opacity`，所以切换标签/切后台不会把 PiP 来源移出窗口层级。
+- **尺寸上限**：帧尺寸取 WebView 视口并限制最长边 720 px；视口未布局（<32 pt）时回退 390×844，避免 1×1 帧。
+- **时间基**：`CMTimebaseCreateWithSourceClock(CMClockGetHostTimeClock())`，每帧 PTS 为真实捕获时间；不伪造媒体时钟。
+- **背压**：`sampleBufferRenderer.isReadyForMoreMediaData == false` 时直接丢弃新帧并计数；不排队、不阻塞主线程，也不因此节流页面自身。
+- **新鲜度**：1 秒看门狗检查最后一帧年龄（默认 2.5 秒）与截图在途超时（≥3 秒释放占位），过期进入 `stale` 并做限频（5 秒）原地 `recover()`：flush 显示层、重置 timebase，**不替换 display layer**（替换会使 `ContentSource` 失效）。
+- **进程终止**：WebContent 终止时结束会话并清空画面证据；不会用旧帧假装存活。
+- **音频**：`pictureInPictureControllerShouldProhibitBackgroundAudioPlayback` 返回 `true`，整页 PiP 不携带音轨，也不借用音频保活。
+- **失败即失败**：`startPictureInPicture` 后只在系统报告真实 active 时进入 `.active`，4 秒超时即抛错；浮窗出现本身不算后台挂机成功。
+
+### 3.6 运行时监控（心跳 / WebSocket / 网络 / 进程）
+
+[`WebPageRuntimeMonitor`](../CloudFloat/Media/WebPageRuntimeMonitor.swift) 在每个 frame（`forMainFrameOnly: false`）注入只读探针：
+
+- `setInterval` 每秒上报 `heartbeatCount`、`document.visibilityState`、`navigator.onLine`、`title`；
+- 包装 `window.WebSocket` 统计连接/打开/收到/发送/关闭/错误次数与脱敏 origin，不改写消息内容；
+- 上报 `visibilitychange/online/offline/DOMContentLoaded`；
+- 原生侧限制消息 24 KB、截断 frameID/title、origin 只保留 scheme+host+port；
+- `maximumHeartbeatGap` 只在顶层 frame 的**真实心跳计数增加**时测量，直接反映后台 JS 是否被挂起/节流；
+- 页面导航开始、用户刷新、退出、WebContent 终止时 `reset`，避免旧数据冒充新页面。
+
+这些信号只证明“页面 JS/WebSocket 在本机是否执行”，**不证明**云端服务器会话仍在线；UI 与导出分别展示，不合并成“挂机成功”。
+
+### 3.7 三种 PiP 模式与统一会话
+
+[`PiPManager`](../CloudFloat/Browser/PiPManager.swift) 是唯一系统 PiP 所有者：
+
+- `activePiPTabID`：HTML5 视频 PiP 来源；
+- `activePagePiPTabID`：整页 PiP 来源；
+- `systemPiPSourceTabID = activePagePiPTabID ?? activePiPTabID`：系统只有一个 PiP 窗口，两者互斥；启动一种会停止另一种；
+- 关闭/切换来源标签、账户切换、停止观察都经过同一管理器，避免两个控制器争抢系统 PiP。
+
+[`PiPMode`](../CloudFloat/Media/WebPagePictureInPictureSession.swift) 三档：
+
+| 模式 | 行为 |
+|---|---|
+| 自动 | 先尝试网页 HTML5 视频 PiP；真实失败后才回退整页 PiP |
+| 原生视频 | 只走 HTML5 视频 PiP，失败如实提示 |
+| 整个网页 | 直接使用原 WebView 快照 → SampleBuffer PiP |
+
+回退只发生在 HTML5 尝试**真实失败**之后，不会在成功时另开整页会话。
+
+### 3.8 WebKit 非活动调度策略 A/B
+
+[`FeatureFlags.InactiveSchedulingExperiment`](../CloudFloat/App/FeatureFlags.swift) 与
+[`SchedulingExperimentView`](../CloudFloat/Developer/SchedulingExperimentView.swift) 提供
+`WKPreferences.inactiveSchedulingPolicy` 的 `suspend / throttle / none` 对照实验：
+
+- 生产默认 `.suspend`（WebKit 默认），Debug 可用 `-CFInactiveScheduling throttle|none` 启动；
+- 策略在 Web 进程创建时读取，因此每轮实验**新建 configuration 与 WKWebView**；
+- 实验页真正放入窗口（`UIViewRepresentable` 宿主），否则系统 PiP 无法启动；
+- 6 秒前台预热后由测试者按 Home 进入真实后台，回到 App 时按 `ScenePhase` 结算后台时长；
+- 记录真实心跳增量、最大心跳间隔、帧增量、WebSocket 消息、内存峰值与 PiP 启动结果；
+- 结果可导出 JSON；不会自动刷新页面，也不会伪造心跳。
+
+该策略作用于 WebKit 定义为“空闲且已从所有窗口分离（idle and detached from all windows）”的
+WebView。该实验回答的是这类 WebView 的 JS 在**本机后台**是否继续执行；它不能替代 iOS
+后台执行资格，不能证明仍挂在窗口层级中的原标签会在后台持续运行，也不能证明服务器会话持续。
 
 ## 4. 会话状态与验证（M3）
 
@@ -274,6 +359,7 @@ ready/… → disconnected → reconnecting → ready
 - 不自动落盘/上传；导出由用户点击 Share/复制触发，写临时文件并加文件保护；分享结束删除临时文件；
 - 导出载荷含 app 版本、build、iOS 版本、设备型号（非 UDID）、locale、是否模拟器、会话快照、脱敏事件；
 - `DiagnosticsView` 提供筛选、JSON/文本导出、复制、清空；不包含 token/Cookie 值。
+- 整页 PiP 会话额外导出 `webPagePiP`：状态、实际调度策略、PiP 模式、总/后台时长、心跳数与最大间隔、帧数/丢帧/平均 fps/唯一画面数、WebSocket 打开/收到/发送数、进程终止次数、恢复次数、当前/峰值内存、最近错误。
 
 ## 6. 音频与后台模式
 
@@ -311,7 +397,7 @@ ready/… → disconnected → reconnecting → ready
 ## 9. 明确不采用的做法
 
 - 私有 WebKit API 获取视频层/PiP 状态；
-- `AVSampleBufferDisplayLayer` 屏幕抓取、后台截图转视频；
+- 用 `AVSampleBufferDisplayLayer` 伪造“媒体流”或把历史截图循环播放冒充实时画面；
 - 静音音频/位置/VoIP 伪后台；
 - 自动注入点击脚本、自动开始下一轮战斗；
 - 自动 reload / 无限重连 / 重复启动云会话；

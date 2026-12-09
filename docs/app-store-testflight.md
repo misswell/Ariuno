@@ -3,9 +3,10 @@
 本机已配置好 App Store Connect API 密钥和分发证书。以下命令不需要 App 专用密码，
 也不需要重复询问凭据。**`.p8`、证书私钥、Apple ID 密码不得打印、提交或外发。**
 
-## 快速发版流程（2026-12-03 已验证 build 26）
+## 快速发版流程（2026-12-07 已验证 build 27）
 
-以下流程已实际用于 `1.2.0 (26)`，TestFlight 处理结果为 `VALID`。
+以下流程已实际用于 `1.2.0 (26)` 与 `1.3.0 (27)`，TestFlight 处理结果均为 `VALID`。
+**每次上传后必须显式授权「内部测试」组并核验，不能只依赖内部组的自动可见设置。**
 不要把 `.p8`、证书私钥或 Apple ID 密码打印、提交或外发。
 
 ### 1. 递增版本
@@ -13,8 +14,8 @@
 编辑 `project.yml`：
 
 ```yaml
-MARKETING_VERSION: "1.2.0"
-CURRENT_PROJECT_VERSION: "26"
+MARKETING_VERSION: "1.3.0"
+CURRENT_PROJECT_VERSION: "28"
 ```
 
 然后重新生成工程：
@@ -31,8 +32,8 @@ xcodegen generate
 
 ```bash
 TEAM_ID="<第 0 节的 Team ID>"
-VERSION=1.2.0
-BUILD=26
+VERSION=1.3.0
+BUILD=28
 rm -rf /tmp/AriunoArchive
 mkdir -p /tmp/AriunoArchive
 
@@ -68,7 +69,7 @@ Upload succeeded
 ** EXPORT SUCCEEDED **
 ```
 
-### 4. 等待处理并确认合规
+### 4. 等待处理、确认合规并授权内部团队
 
 ```bash
 asc builds wait --app 6835947153 --build-number "$BUILD" --platform IOS
@@ -76,7 +77,30 @@ asc builds list --app 6835947153 --platform IOS --output table | head
 ```
 
 要求：`processingState = VALID`、`usesNonExemptEncryption = false`。
-内部组「内部测试」对新 build 自动可见；外部测试才需要 Beta App Review。
+
+处理完成后，**必须显式把新 build 授权给「内部测试」组**：
+
+```bash
+asc builds add-groups \
+  --app 6835947153 \
+  --build-number "$BUILD" \
+  --platform IOS \
+  --group "7b5d82a6-8d28-4a24-9779-f83e999b29f0"
+
+asc testflight groups builds list \
+  --group-id 7b5d82a6-8d28-4a24-9779-f83e999b29f0 \
+  --output table | head
+```
+
+成功标准：
+
+- `add-groups` 返回 `Successfully added 1 group(s)` 或 `action: added`；
+- `groups builds list` 能看到本次 build（版本号、build number、`VALID`）；
+- 组内测试员仍可访问，当前测试员 `misswell@foxmail.com` 状态为 `INSTALLED`。
+
+内部组虽然可能是 App Store Connect 的 internal group，但本项目的「内部测试」组
+`hasAccessToAllBuilds=false`，所以必须每次显式授权；不能只以 `Upload succeeded`
+作为交付。外部测试才需要 Beta App Review。
 
 ### 5. 提交 GitHub
 
@@ -92,11 +116,13 @@ git push origin main
 
 - `build/` 归档可能被工作区清理，使用 `/tmp/AriunoArchive`。
 - 只传归档不传 `ExportOptions-appstore.plist` 会卡在签名/版本分析。
-- 每次上传必须使用新的 build number（当前 build 26）。
+- 每次上传必须使用新的 build number（当前 build 28）。
 - 上传前确认归档内 `CFBundleShortVersionString`、`CFBundleVersion` 和
   `ITSAppUsesNonExemptEncryption=false`。
+- 上传成功后不要立即结束：必须执行第 4 节的 `add-groups` 授权并核对
+  `groups builds list`，否则内部组可能看不到本次 build。
 
-## 0. 当前状态（2026-12-04）
+## 0. 当前状态（2026-12-07）
 
 | 项目 | 状态 |
 |---|---|
@@ -106,20 +132,75 @@ git push origin main
 | App Store 描述文件 | 已创建并安装：`Ariuno AppStore`（ID `U3V2UYVTYQ`，有效期至 2027-09-06） |
 | 分发证书 | `Apple Distribution: Guofeng Liu (U8U443D7ZL)`，证书资源 ID `J4Z29X3RMS` |
 | App Store Connect App 记录 | **已更新**：Airpip，App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`，主要语言简体中文 |
-| App Store 版本 | **iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`），submission `2dc57929-5a3a-4487-8932-2286af9cb855`；上一个线上版本 `1.1` |
-| TestFlight 构建 | build `1`–`25` 均已上传并处理完成；最新 **build 26**（`1.2.0`）于 2026-12-03 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复 |
-| TestFlight 内部组 | 已创建「内部测试」；`misswell@foxmail.com` 已加入并发送邀请 |
-| App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；175 个地区（含中国大陆，CHN 状态 AVAILABLE）；内容权利声明；审核联系人/备注；`1.2.0` 描述与“本次更新”已更新 |
+| App Store 版本 | 线上：**iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`）；下一版本 **`1.3.0 (27)` 已提交审核，状态 `WAITING_FOR_REVIEW`**，version ID `01a90a1d-a0d1-422f-872a-7115e5675540` |
+| 下一版本源码 | `1.3.0 (27)`：多账户入口移入「更多」菜单；多账户改为 StoreKit 一次性解锁。build 27 已上传 TestFlight，App 版本与 IAP 已于 2026-12-07 一起提交审核（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`） |
+| 多账户 IAP | IAP ID `6843209129`，Product ID `com.misswell.Ariuno.profiles.unlock`，非消耗型，状态 **`WAITING_FOR_REVIEW`**；美国 **US$0.99**、中国大陆 **¥6.00**，175 地区；中英文本地化、审核截图、价格计划、审核备注已填；IAP 版本 `d9d99493-4843-4a49-8b59-863e65ee208d` 已加入同一审核提交 |
+| TestFlight 构建 | build `1`–`26` 均已上传并处理完成；**build 27**（`1.3.0`）于 2026-12-05 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），已显式加入「内部测试」组；**build 28**（`1.3.0`）用于验证 Web PiP Engine，上传与处理状态见下方 0.2 节 |
+| TestFlight 内部组 | 已创建「内部测试」（group ID `7b5d82a6-8d28-4a24-9779-f83e999b29f0`，`hasAccessToAllBuilds=false`）；`misswell@foxmail.com` 已加入并发送邀请；build 27 已通过 `asc builds add-groups` 显式授权；build 28 的授权与核验结果见 0.2 节 |
+| App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；175 个地区（含中国大陆，CHN 状态 AVAILABLE）；内容权利声明；审核联系人/备注；`1.3.0` 描述、关键词、推广文本与“本次更新”已改为一次性多账户解锁说明 |
 | App Store 截图 | 已上传 3 张 iPhone 6.5" + 1 张 iPad 13" 截图 |
 | 年龄分级 | 已声明“无限制网页访问”；最终分级以 App Store Connect 计算为准 |
 | App 隐私 | 已发布“未收集数据” |
 | App Review | **已重新提交**：2026-11-20，submission `32e8a0b7-5d87-4d17-ab9b-a2920b130e61`，build `1.0 (21)`，状态 `WAITING_FOR_REVIEW`；已附 139 秒真机录屏 `Ariuno-1.0-build15-review.mp4`；Notes 已说明该录屏拍摄于 build 15，build 16–21 仅修复 PiP 按钮安全区、全屏状态栏、恢复原版悬浮球外观和长页面顶部安全区 |
 | App Review（1.2.0） | 2026-12-03 提交，2026-12-04 审核通过；submission `2dc57929-5a3a-4487-8932-2286af9cb855`，build `26`，已手动发布，版本状态 `READY_FOR_DISTRIBUTION` |
+| App Review（1.3.0） | **2026-12-07 提交**，submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`，build `27`，App 版本与 IAP 版本同时加入，状态 `WAITING_FOR_REVIEW`；审核备注已更新为 1.3.0 付费多账户说明 |
+| 发布方式 | `1.3.0` 使用 `releaseType=MANUAL`；审核通过后需执行 `asc versions release --version-id 01a90a1d-a0d1-422f-872a-7115e5675540 --confirm` 或网页手动发布 |
 | Apple 网页会话 | 通过本机 Chrome 已登录（`asc web auth status` 的 CLI 会话仍未登录，不影响 API 上传） |
 
-> **当前审核（2026-11-20）**：App Store 版本 1.0 已换为 build `15`，包含单行分块玻璃控制栏、
+## 0.1 内购：多账户解锁（1.3.0）
+
+这次 1.3.0 新增一次性非消耗型内购，默认账户仍免费。商品已经在 App Store Connect 创建，
+并已于 **2026-12-07 随 1.3.0 (27) 一起提交审核**；App 与 IAP 当前均为 `WAITING_FOR_REVIEW`。
+
+## 0.2 Web PiP Engine（build 28）
+
+`1.3.0 (28)` 是独立的 TestFlight 构建，用于验证整页画中画、三种 PiP 模式与后台调度实验。
+它不替代正在审核的 `1.3.0 (27)` App Store 版本，也不代表真机后台挂机已验证。
+
+| 项目 | 状态 |
+|---|---|
+| 版本源 | `1.3.0` / build `28` |
+| 自动化 | Web PiP 专项 57/57 PASS；全量 361 项（5 跳过，16 条已知 Keychain `-34018` 失败记录） |
+| XCUITest | 24 项，2 项设备专用测试跳过，0 失败（模拟器） |
+| 真机验收 | 系统 PiP、后台连续性、`.none` 收益、真实云游戏排队→游戏、内存/CPU 均为 **UNVERIFIED** |
+| TestFlight 上传 | 见本次执行记录 |
+
+| 字段 | 值 |
+|---|---|
+| IAP ID | `6843209129` |
+| Product ID | `com.misswell.Ariuno.profiles.unlock` |
+| IAP 版本 ID | `d9d99493-4843-4a49-8b59-863e65ee208d` |
+| 类型 | `NON_CONSUMABLE` |
+| Reference name | `Browser Profiles Unlock` |
+| 本地化 | `zh-Hans` 浏览器多账户；`en-US` Browser Profiles |
+| 美国 | `0.99 USD` |
+| 中国大陆 | `6.00 CNY`（手动价格点 `10016`，Apple 自动等化价是 ¥8） |
+| 销售范围 | 175 个地区，`availableInNewTerritories=true` |
+| 审核备注 | 说明默认账户免费、恢复购买入口在付费墙 |
+| 审核截图 | 1290×2796 付费墙截图，`COMPLETE` |
+| 当前状态 | `WAITING_FOR_REVIEW`（已加入 submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`） |
+
+复现/核对命令：
+
+```bash
+asc iap list --app 6835947153 --output table
+asc iap view --id 6843209129 --output json
+asc iap pricing summary --iap-id 6843209129 --output table
+asc iap pricing schedules automatic-prices --schedule-id 6843209129 --resolved --paginate --output json
+asc iap versions list --iap-id 6843209129 --output table
+```
+
+1.3.0 提交记录：
+
+1. **已完成**：创建 iOS `1.3.0` 版本（ID `01a90a1d-a0d1-422f-872a-7115e5675540`），绑定 build `27`。
+2. **已完成**：IAP 版本加入同一 review submission（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`）。
+3. **已完成**：更新 App 描述、“本次更新”、关键词与审核备注，写明一次性解锁、默认账户免费、恢复购买。
+4. **已完成**：提交 App + IAP 审核，状态 `WAITING_FOR_REVIEW`。
+5. **待审核通过**：`releaseType=MANUAL`，需手动发布：`asc versions release --version-id 01a90a1d-a0d1-422f-872a-7115e5675540 --confirm`。
+
+> **历史审核（2026-11-20）**：当时 App Store 版本 1.0 使用 build `15`，包含单行分块玻璃控制栏、
 > Safari 式全屏滚动/底部安全区、桌面版渲染宽度、可编辑常用网站和单一网页内 PiP 按钮。
-> 旧的 build 1 说明已不再适用。
+> 该说明仅作历史记录；当前审核为 `1.3.0 (27)`。
 
 ## 1. 创建 App Store Connect App 记录
 
@@ -231,8 +312,9 @@ asc builds update --app APP_ID --latest --platform IOS --uses-non-exempt-encrypt
 
 ## 5. TestFlight 分发
 
-- **内部测试组**默认 `hasAccessToAllBuilds=true`：构建 `VALID` 后，内部测试者自动可见，
-  不需要手动把 build 加到内部组（API 会对内部组返回 422，这是正常行为）。
+- **内部测试组**的 `hasAccessToAllBuilds` 当前为 `false`；每次 build `VALID` 后必须执行
+  第 4 节的 `asc builds add-groups` 显式授权，并核验组内 build 列表。2026-12-07
+  对 build `27` 的显式授权实际成功。
 - 外部测试者/公开链接需要创建组并显式分配 build，且首次需要 Beta App Review。
 
 ```bash

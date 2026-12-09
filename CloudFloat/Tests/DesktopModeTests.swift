@@ -124,22 +124,25 @@ final class DesktopModeTests: XCTestCase {
         )
         defer { session.tearDown() }
 
-        func scripts() -> (media: Int, desktop: Int) {
+        func scripts() -> (runtime: Int, media: Int, desktop: Int) {
             let all = session.configuration.userContentController.userScripts
             return (
+                runtime: all.filter { $0.source.contains("__airpipRuntimeProbe") }.count,
                 media: all.filter { $0.source.contains("cloudFloatMedia") }.count,
                 desktop: all.filter { $0.source.contains("layoutWidth = ") }.count
             )
         }
 
+        XCTAssertEqual(scripts().runtime, 1)
         XCTAssertEqual(scripts().media, 1)
         XCTAssertEqual(scripts().desktop, 1)
-        XCTAssertEqual(session.configuration.userContentController.userScripts.count, 2)
+        XCTAssertEqual(session.configuration.userContentController.userScripts.count, 3)
 
         // Repeated mode/width applications must not accumulate scripts.
         session.applyDesktopMode(enabled: true, viewportWidth: 1440, reload: false)
         session.applyDesktopMode(enabled: true, viewportWidth: 1920, reload: false)
         session.applyDesktopMode(enabled: true, viewportWidth: 1024, reload: false)
+        XCTAssertEqual(scripts().runtime, 1)
         XCTAssertEqual(scripts().media, 1)
         XCTAssertEqual(scripts().desktop, 1)
         let desktopScript = try XCTUnwrap(
@@ -152,7 +155,8 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertTrue(desktopScript.isForMainFrameOnly)
 
         session.applyDesktopMode(enabled: false, viewportWidth: 1024, reload: false)
-        XCTAssertEqual(session.configuration.userContentController.userScripts.count, 1)
+        XCTAssertEqual(session.configuration.userContentController.userScripts.count, 2)
+        XCTAssertEqual(scripts().runtime, 1)
         XCTAssertEqual(scripts().media, 1)
         XCTAssertEqual(scripts().desktop, 0)
 
@@ -181,7 +185,8 @@ final class DesktopModeTests: XCTestCase {
 
         session.mediaDetector.setInPageControlEnabled(false)
         let scripts = session.configuration.userContentController.userScripts
-        XCTAssertEqual(scripts.count, 2, "desktop script was dropped by the media detector")
+        XCTAssertEqual(scripts.count, 3, "desktop script was dropped by the media detector")
+        XCTAssertTrue(scripts.contains { $0.source.contains("__airpipRuntimeProbe") })
         XCTAssertTrue(scripts.contains { $0.source.contains("layoutWidth = 1920") })
         XCTAssertTrue(scripts.contains { $0.source.contains("cloudFloatMedia") })
 

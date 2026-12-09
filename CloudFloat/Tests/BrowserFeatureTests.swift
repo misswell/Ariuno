@@ -41,6 +41,43 @@ final class BrowserFeatureTests: XCTestCase {
         XCTAssertTrue(tabs.sessions.isEmpty || tabs.activeSession.id != source.id)
     }
 
+    func testPagePiPStartRelinquishesNativeVideoFromSameTab() async {
+        let tabs = BrowserTabManager()
+        let pip = PiPManager()
+        let source = tabs.activeSession
+        pip.coordinator(for: source).handle(
+            event: makePiPEvent(name: .enterpictureinpicture, mode: "picture-in-picture")
+        )
+        XCTAssertEqual(pip.activePiPTabID, source.id)
+
+        _ = try? await pip.startPagePiP(for: source)
+
+        // The simulator cannot create a system PiP controller, so start fails after the
+        // native source has been relinquished. The important invariant is that the failed
+        // transition cannot leave native video owning the window alongside a page attempt.
+        XCTAssertNil(pip.activePiPTabID)
+        XCTAssertNil(pip.activePagePiPTabID)
+    }
+
+    func testNativeVideoRequestRelinquishesActivePageSession() async {
+        let tabs = BrowserTabManager()
+        let pip = PiPManager()
+        let source = tabs.activeSession
+        let pageSession = pip.pageSession(for: source)
+        pageSession.onStateChanged?(.active)
+        XCTAssertEqual(pip.activePagePiPTabID, source.id)
+
+        let outcome = await pip.requestPiP(for: source)
+
+        // There is no playable video in this fixture, so the native request itself fails.
+        // It must still have ended the page session rather than leaving two PiP sources.
+        if case .success = outcome {
+            XCTFail("fixture has no native video")
+        }
+        XCTAssertNil(pip.activePagePiPTabID)
+        XCTAssertNil(pip.activePiPTabID)
+    }
+
     func testTenTabsKeepDistinctWebViewsAndStates() {
         let manager = BrowserTabManager()
         var sessions: [BrowserSession] = [manager.activeSession]

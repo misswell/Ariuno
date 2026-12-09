@@ -77,6 +77,10 @@ struct RootView: View {
                 }
             case .capability:
                 PiPCapabilityView()
+            case .schedulingExperiment:
+                NavigationStack {
+                    SchedulingExperimentView()
+                }
             }
         }
     }

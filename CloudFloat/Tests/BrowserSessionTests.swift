@@ -29,8 +29,14 @@ final class BrowserSessionTests: XCTestCase {
         defer { session.tearDown() }
 
         let scripts = session.configuration.userContentController.userScripts
-        XCTAssertEqual(scripts.count, 1)
-        let script = try XCTUnwrap(scripts.first)
+        XCTAssertEqual(scripts.count, 2, "runtime monitor + media probe")
+        let runtimeScript = try XCTUnwrap(
+            scripts.first { $0.source.contains("__airpipRuntimeProbe") }
+        )
+        XCTAssertFalse(runtimeScript.isForMainFrameOnly)
+        XCTAssertEqual(runtimeScript.injectionTime, .atDocumentStart)
+
+        let script = try XCTUnwrap(scripts.first { $0.source.contains("cloudFloatMedia") })
         XCTAssertFalse(script.isForMainFrameOnly)
         XCTAssertEqual(script.injectionTime, .atDocumentEnd)
         XCTAssertTrue(script.source.contains("cloudFloatMedia"))
@@ -41,7 +47,11 @@ final class BrowserSessionTests: XCTestCase {
     func testDisablingInPageControlIsReflectedInSubsequentInjection() throws {
         let session = BrowserSession(inPageControlEnabled: false)
         defer { session.tearDown() }
-        let script = try XCTUnwrap(session.configuration.userContentController.userScripts.first)
+        let script = try XCTUnwrap(
+            session.configuration.userContentController.userScripts.first {
+                $0.source.contains("cloudFloatMedia")
+            }
+        )
         XCTAssertTrue(script.source.contains("const DEFAULT_BUTTON_ENABLED = false"))
     }
 

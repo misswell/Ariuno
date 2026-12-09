@@ -20,6 +20,10 @@
 | U10 | 重构后新架构真机 PiP 矩阵 A–J（切标签时 PiP 持续、关闭来源、后台） | **UNVERIFIED**：Debug 包已安装到 iPhone 15 Pro，但设备锁定导致无法启动；本轮未执行 | 不能用重构前构建的结果替代新架构结论 | 解锁设备后按 `acceptance-report.md` §6 执行 |
 | U11 | 新架构真机首次启动/标签切换/PiP CPU 与内存 | **UNVERIFIED**：只有模拟器 Debug 数据 | 模拟器数据不能代替真机 | Instruments + 真机 |
 | U12 | 真机文件上传 UI | UNVERIFIED：`runOpenPanelWith` 已实现，未做真机交互 | 上传失败原因未知 | 真机选择文件测试 |
+| U13 | 整页 PiP 系统浮窗（真机） | **UNVERIFIED**：模拟器不支持；iPhone 15 Pro 本轮 `unavailable` | 不能证明功能在真机可用 | 真机启动/停止/切标签/后台 |
+| U14 | 后台 JS/WebSocket 连续性 A/B | **UNVERIFIED**：无任何真机数据 | 不能宣称后台挂机 | `SchedulingExperimentView` 至少 3 组 × 3 次 |
+| U15 | 云游戏排队→游戏（真实站点） | **UNVERIFIED**：仅本地通用测试页通过 | 真实站点可能拒绝 WKWebView/DRM/Canvas 差异 | 真机官方页面 + 诊断导出 |
+| U16 | 整页 PiP 内存/CPU/发热 | **UNVERIFIED**：仅代码内 `task_info` 采样与模拟器 | 长时间运行可能内存增长或过热 | Instruments + 30 分钟真机 |
 
 ## 2. 技术限制（公开 API/系统行为）
 
@@ -135,6 +139,31 @@
 - 页面内 PiP 控件默认位于右上角，可按住拖到任意位置；位置按站点保存在 localStorage，重载后保持。它仍可能覆盖游戏自身按钮，可拖走或在设置中关闭（无播放/已进入 PiP 时自动移除）。
 - Cookie/缓存由 iOS 容器保存，正常升级与重启保留；卸载 App、系统“卸载未使用的 App”或清除网站数据会删除登录状态，这是系统行为，App 不会用私有 API 或账号密码备份绕过。
 
+### 2.18 整页 PiP（Web PiP Engine）
+
+- 实现方式：原 `WKWebView` → `takeSnapshot` → `CVPixelBufferPool` → `CMSampleBuffer` →
+  `AVSampleBufferDisplayLayer` → `AVPictureInPictureController`。详见
+  [web-pip-engine.md](web-pip-engine.md)。
+- 只截取**用户当前正在看的原 WebView 视口**；不解析页面媒体流、不代理、不重编码、不写死站点逻辑。
+- 帧率与成本：最长边 720 px，快照间隔 0.12–0.5 秒；高动态页面下 `takeSnapshot` 有主线程与 GPU 成本，
+  真机帧率、发热、内存曲线尚未量化。
+- 画面是“最近一次成功快照”，不是屏幕录制；页面被系统挂起或 WebContent 终止时，快照会停止/失败，
+  会话进入 `stale`/`failed`，不会用历史帧假装实时。
+- 整页 PiP 不携带音频（`shouldProhibitBackgroundAudioPlayback == true`）；页面音频在 PiP 中不会继续。
+- 系统 PiP 只在真机支持；模拟器 `isPictureInPictureSupported() == false`，因此模拟器只能验证管线与页面执行。
+- 真机 `BENG`（iPhone 15 Pro）在本轮为 `unavailable`，系统浮窗、后台 1/5/15/30 分钟、切标签、
+  云游戏排队→游戏均**未验证**。
+
+### 2.19 WebKit 非活动调度策略
+
+- `WKPreferences.inactiveSchedulingPolicy` 只影响 WebKit 对“空闲且已从所有窗口分离（idle and
+  detached from all windows）”的 WebView 的调度；它不是 iOS 后台执行资格，不能保证 App
+  进入后台后 WebContent 继续运行，也不适用于仍在窗口层级中的活动标签。
+- 生产默认 `.suspend`；`none` 仅作为 Debug A/B 实验开关（`-CFInactiveScheduling` 或实验页）。
+- 策略在 Web 进程创建时读取，因此每轮实验必须新建 `WKWebView`；运行中修改是否作用于已启动进程无公开保证。
+- 实验页要求测试者按 Home 进入真实后台，并由 `ScenePhase` 结算后台时长；未进入后台的轮次按 0 秒样本处理。
+- 截至本轮，**没有任何真机 A/B 数据**；不能据此宣称 `.none` 可以维持后台 JS、WebSocket 或云游戏会话。
+
 ## 3. M4：原生媒体管线 Not Feasible
 
 [`NativePictureInPictureCoordinator`](../CloudFloat/Media/NativePictureInPictureCoordinator.swift) 仅保留接口，状态固定：
@@ -145,7 +174,7 @@
 
 1. 没有官方授权、文档化的独立可解码实时媒体流；
 2. 没有授权输入通道与云会话一致性保证；
-3. `AVSampleBufferDisplayLayer` 不能作为任意 WKWebView 的屏幕抓取；
+3. 未经授权，不能把页面之外的私有媒体流包装成可解码视频；
 4. 使用私有 API/伪造视频通话 PiP 类型属于违规。
 
 若未来获得正式授权与文档，需要重新评估解码器、音频、时间戳、网络恢复、输入通道、会话一致性和 App Review，不能直接打开当前占位实现。
@@ -171,7 +200,8 @@
 ## 6. 结论
 
 真机已完成 T01/T02/T03/T09 的单次/5 分钟级验证；T04/T05 因服务器空闲超时（-1022）FAIL。
-重构后的 Airpip 已完成模拟器 198 项测试、Release Archive/IPA 导出并安装到真机，但设备锁定导致
+重构后的 Airpip 已完成模拟器 361 项测试（5 跳过，11 个 Keychain 测试因 `-34018` 失败）、
+Release Archive/IPA 导出并安装到真机，但设备锁定导致
 新架构真机 PiP 矩阵（U10）未执行，不得用旧构建结果替代新架构验收结论。因此本项目只能作为：
 
 - 稳定的官方网页浏览器壳；

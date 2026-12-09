@@ -1,7 +1,7 @@
 # Ariuno 测试矩阵与验收记录
 
 - 版本：0.1.0（Build 1）
-- 最近自动化执行：2026-11-16
+- 最近自动化执行：2026-12-09
 - 环境：Xcode 27.2 / iOS 27.2 SDK / iPhone 17 Pro 模拟器（iOS 26.3.1）
 - 状态图例：
   - ✅ **PASS**：当前环境已自动化验证
@@ -28,12 +28,13 @@ xcodebuild \
   test
 ```
 
-结果：
+结果（2026-12-09 更新）：
 
 ```text
-Executed 222 tests, with 0 failures (0 unexpected)
-** TEST SUCCEEDED **
+Executed 361 tests, with 5 skipped and 16 failures (10 unexpected)
 ```
+
+16 条失败全部来自 `CredentialAutofillTests` / `CredentialStoreTests` 的 Keychain `-34018`（11 个测试），在干净 `HEAD` 同样复现，与本功能无关。
 
 | 测试套件 | 数量 | 覆盖重点 |
 |---|---:|---|
@@ -55,7 +56,7 @@ Executed 222 tests, with 0 failures (0 unexpected)
 | SessionPersistenceTests | 2 | T09：跨 BrowserSession 的 WebKit Cookie 持久化；T11：SwiftUI host 重建后同一 WebView/JS 状态 |
 | SessionRecoveryTests | 12 | 无自动重载、用户确认、冷却、上限、窗口清理 |
 | URLInputParserTests | 10 | 地址栏解析、域名/IP/IP:端口、HTTPS 补全、搜索回退、危险 scheme 拒绝 |
-| BrowserFeatureTests | 6 | PiP 跨标签绑定/来源保护、书签文件夹排序、搜索引擎、10 标签生命周期、共享下载队列 |
+| BrowserFeatureTests | 8 | PiP 跨标签绑定/来源保护、书签文件夹排序、搜索引擎、10 标签生命周期、共享下载队列 |
 | DownloadManagerTests | 13 | 文件名清洗、目标路径冲突编号、暂停/恢复/取消回退状态、分享与续传标记、新条目置顶 |
 | AppCoordinatorStartPageTests | 6 | 起始页数据支撑：恢复最近关闭标签并路由到浏览器、无快照无操作、新建标签路由、最近关闭经协调器暴露 |
 | WebPictureInPictureTests | 6 | 平台/配置/探测门控、enter/leave 状态、M4 不可行 |
@@ -66,8 +67,22 @@ Executed 222 tests, with 0 failures (0 unexpected)
 | TabThumbnailCacheTests | 4 | Caches PNG、过期、删除/清空、不写 UserDefaults |
 | BrowserContainerTests | 2 | WebView 容器切换不重建/不重载、10 标签稳定实例 |
 | BrowserPerformanceTests | 3 | 标签创建/切换/关闭耗时、10标签 footprint、历史写入 |
-| AriunoUITests（XCUITest） | 11 + 2 | 起始页入口、新标签仍为首页、标签面板计数、地址栏导航到真实 WebView、重启后标签恢复、单行/两行控制栏、全屏与退出全屏、工具栏收起为悬浮球并展开、横屏后保持吸附边；另 1 项设备专用本地视频 PiP 生命周期（模拟器 skip） |
-| **合计** | **201 + 4** | |
+| WebPiPFramePipelineTests | 8 | 帧尺寸/上限、BGRA 采样、背压与新鲜度、像素签名、原地恢复、停止后恢复无效、恢复期单帧放行 |
+| WebPageRuntimeMonitorTests | 8 | 全 frame 心跳、聚合、脱敏/上限、真实心跳间隔、reset、探针不伪造可见性 |
+| WebPagePictureInPictureSessionTests | 12 | 平台/窗口/页面门控、资源释放、进程终止、后台计时、零视口、导航不重建 WebView、停止时结算后台计时、启动竞态取消 |
+| InactiveSchedulingPolicyTests | 6 | 启动参数、策略映射、新配置生效 |
+| SchedulingExperimentTests | 7 | 后台结论判定、样本过短、帧增量、PiP 摘要、导出无占位 |
+| CloudSessionLabIntegrationTests | 2 | 真实 WKWebView：心跳、WS tick/ack、Canvas 帧、排队→游戏、同一 WebView、不伪造可见性 |
+| WebSocketRuntimeTests | 6 | RFC 6455 握手/版本/掩码/计数/ping-pong |
+| AriunoUITests（XCUITest） | 见下方最新执行记录 | 起始页入口、新标签、标签面板、地址栏导航、重启恢复、控制栏/悬浮球、多账户、桌面版、记住密码；设备专用本地视频 PiP 在模拟器跳过 |
+| **合计** | **361（含 5 skipped，11 个 Keychain 测试失败）** | |
+
+### 1.1 XCUITest 最新执行（2026-12-09，iPhone 17 Pro 模拟器）
+
+- 最终全量运行：**24 项，2 跳过，0 失败（422.827 秒）**。
+- 本轮曾出现“桌面版网站”菜单行贴底导致 toggle 未生效、悬浮球用例偶发点击超时；已将 PiP 操作
+  收进“画中画”子菜单、桌面版开关恢复到菜单首行，两项单独复跑与全量均通过。
+- 设备专用 `AppReviewDemoUITests` 与本地视频 PiP 用例在模拟器跳过；真机 UI 结果仍为 **UNVERIFIED**。
 
 构建日志与测试日志：`build/test-final.log`、`build/release-final.log`（本地生成，不含凭证）。
 
@@ -87,6 +102,10 @@ Executed 222 tests, with 0 failures (0 unexpected)
 | T10 | 隐私与安全 | 脱敏单测、TLS 错误分类/拒绝弃用 TLS、无凭证日志、权限拒绝、隐私清单 | ✅ PASS（代码/自动化） | 真机复测无账号/密码/token 泄露；不忽略证书错误 |
 | T11 | PiP 点击返回 | 真机本地视频：PiP 后切后台并返回，仍为同一页面/WebView，presentationMode=picture-in-picture；游戏内返回待 30 分钟结束；`SessionPersistenceTests` 验证 host 重建 | ◐ PARTIAL | 从 PiP 小窗返回：同一 WebView、无无故刷新、可继续操作 |
 | T12 | 资源使用 | 前台 3 秒低频轮询 + 事件驱动；后台停止；无忙轮询 | ◐ PARTIAL | Instruments/真机长时间运行无内存线性增长、无持续高 CPU |
+| T13 | 整页 PiP（系统浮窗） | 原 WebView `takeSnapshot` → `CVPixelBufferPool` → `CMSampleBuffer` → `AVSampleBufferDisplayLayer` → `AVPictureInPictureController`；单元/集成测试通过；模拟器不支持 PiP | ⬜ **UNVERIFIED（真机）** | 真机浮窗出现、画面随页面更新、停止后资源释放 |
+| T14 | 三种 PiP 模式与统一会话 | `PiPMode` 三档、自动回退、`PiPManager` 互斥/来源保护；`MediaSchedulingTests`/`PiPSourceCloseTests` | ◐ PARTIAL | 真机逐模式验证，视频/整页不争抢 |
+| T15 | 调度策略 A/B | `SchedulingExperimentView`、策略解析/生效单测；无真机数据 | ⬜ **UNVERIFIED（真机）** | 每组 3 次，导出 JSON 对照心跳/帧/WS/内存 |
+| T16 | 云游戏排队→游戏 | 本地 `cloud-session-lab.html` 集成测试通过；真实站点未测 | ◐ PARTIAL | 真机官方页面排队→进入游戏，同一 WebView、不刷新 |
 
 ## 3. 真机矩阵（部分已填）
 
@@ -175,7 +194,8 @@ Executed 222 tests, with 0 failures (0 unexpected)
 
 ## 8. 通过条件与签字
 
-- 自动化：222/222 通过（当前）+ XCUITest 7/7 通过（模拟器真实点击）。
+- 自动化：当前为 361 项、5 跳过、16 条已知 Keychain `-34018` 失败记录（11 个测试）；Web PiP
+  相关套件全部通过。旧版“222/222”为历史基线，不是当前结果。XCUITest 结果以最新独立运行为准。
 - 真机：T01/T02/T03/T09 PASS（T03 为单次约 5 分钟实时 PiP）；T04/T05 **FAIL**（15 分钟空闲断线 -1022）。T06–T08/T10–T12 部分待补。
 - 30 分钟：第 1 次在 15 分钟失败；#2/#3 未执行。不得把 T04/T05 记为通过。
 - 结论：交付范围降级为浏览器 + 诊断原型；后台挂机不可交付。

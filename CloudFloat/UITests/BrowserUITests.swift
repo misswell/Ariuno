@@ -209,6 +209,8 @@ final class BrowserUITests: XCTestCase {
         more.tap()
         let fullscreen = app.buttons["全屏"]
         XCTAssertTrue(fullscreen.waitForExistence(timeout: 5))
+        // The menu animates in; tapping before it becomes interactive is ignored.
+        sleep(1)
         fullscreen.tap()
 
         let ball = app.buttons["全屏菜单"]
@@ -348,6 +350,8 @@ final class BrowserUITests: XCTestCase {
         more.tap()
         let fullscreen = app.buttons["全屏"]
         XCTAssertTrue(fullscreen.waitForExistence(timeout: 5), "更多菜单应提供全屏入口")
+        // The menu animates in; tapping before it becomes interactive is ignored.
+        sleep(1)
         fullscreen.tap()
 
         let ball = app.buttons["全屏菜单"]
@@ -373,6 +377,8 @@ final class BrowserUITests: XCTestCase {
         more.tap()
         let fullscreen = app.buttons["全屏"]
         XCTAssertTrue(fullscreen.waitForExistence(timeout: 5))
+        // The menu animates in; tapping before it becomes interactive is ignored.
+        sleep(1)
         fullscreen.tap()
 
         let ball = app.buttons["全屏菜单"]

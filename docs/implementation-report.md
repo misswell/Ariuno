@@ -209,3 +209,17 @@ Ariuno 当前交付的是**可构建、可测试、隐私优先的浏览器与 P
 - 它不会声称后台挂机成功，也不会用自动点击/伪造输入/私有 API 绕过服务器空闲超时；
 - 发布方若继续追求“后台挂机”目标，必须先取得服务器/授权层面的可行方案，否则只能按本原型交付。
 - 用户已于 2026-11-16 明确接受缩小范围；见 [scope-acceptance.md](scope-acceptance.md) 与 [scope-status.md](scope-status.md)。
+
+## 11. Web PiP Engine 补充（2026-12-09）
+
+- 已实现**整个网页**样本缓冲 PiP：原 `WKWebView.takeSnapshot` →
+  `CVPixelBufferPool` → `CMSampleBuffer` → `AVSampleBufferDisplayLayer` →
+  `AVPictureInPictureController`；不创建第二个 WebView、不刷新页面、不重建账户数据空间。
+- 统一 `PiPManager` 管理原生视频与整页 PiP，提供自动 / 原生视频 / 整个网页三种模式；
+  自动模式只在 HTML5 PiP 真实失败后回退。
+- 当前全量单元测试：**361 项，5 跳过，16 条 Keychain `-34018` 失败记录（11 个测试）**；
+  Web PiP 相关 57 项全部通过。详细套件、A/B 工具、真实 `WKWebView` 本地集成证据见
+  [web-pip-engine.md](web-pip-engine.md)。
+- **真机系统 PiP、后台连续性、真实云游戏排队→游戏、真机内存/CPU 仍为 UNVERIFIED**；
+  模拟器 `AVPictureInPictureController.isPictureInPictureSupported() == false`，且 iPhone 15
+  Pro 本轮不可用。整页 PiP 未解决服务器空闲超时，不宣称后台挂机成功。

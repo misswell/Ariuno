@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>Cloud Session Lab</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: radial-gradient(circle at 70% 15%, #1f4c67, #08131d 58%);
+      color: #eef8ff;
+      overflow: hidden;
+    }
+    main {
+      min-height: 100vh;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      padding: 22px;
+      gap: 18px;
+    }
+    header, footer { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+    .badge {
+      border: 1px solid rgba(255,255,255,.24);
+      background: rgba(0,0,0,.28);
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .stage {
+      position: relative;
+      display: grid;
+      place-items: center;
+      border-radius: 24px;
+      background: rgba(3, 12, 19, .55);
+      border: 1px solid rgba(255,255,255,.11);
+      overflow: hidden;
+    }
+    canvas { width: 100%; height: 100%; display: block; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-content: center;
+      text-align: center;
+      gap: 12px;
+      padding: 24px;
+      background: rgba(2, 8, 14, .62);
+      backdrop-filter: blur(8px);
+      transition: opacity .5s ease;
+    }
+    .overlay.hidden { opacity: 0; pointer-events: none; }
+    .spinner {
+      width: 44px;
+      height: 44px;
+      margin: 0 auto;
+      border: 4px solid rgba(255,255,255,.18);
+      border-top-color: #6ddcff;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h1 { margin: 0; font-size: clamp(24px, 7vw, 40px); }
+    p { margin: 0; color: #a9c3d5; font-size: 14px; }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+    .metric {
+      padding: 10px;
+      border-radius: 14px;
+      background: rgba(255,255,255,.06);
+      text-align: center;
+    }
+    .metric b { display: block; font-size: 20px; }
+    .metric span { font-size: 10px; color: #8fa8bb; }
+    button {
+      color: #07131c;
+      background: #77e0ff;
+      border: 0;
+      border-radius: 12px;
+      padding: 9px 14px;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <strong id="title">Cloud Session Lab</strong>
+      <p id="phase">排队页面</p>
+    </div>
+    <div class="badge" id="clock">00:00</div>
+  </header>
+
+  <section class="stage">
+    <canvas id="scene"></canvas>
+    <div class="overlay" id="queue">
+      <div class="spinner"></div>
+      <h1 id="queueTitle">正在排队</h1>
+      <p id="queueText">等待服务端分配游戏实例…</p>
+    </div>
+  </section>
+
+  <footer>
+    <div class="metrics">
+      <div class="metric"><b id="ticks">0</b><span>JS ticks</span></div>
+      <div class="metric"><b id="socket">—</b><span>WebSocket</span></div>
+      <div class="metric"><b id="frames">0</b><span>frames</span></div>
+    </div>
+    <button id="transition">模拟进入游戏</button>
+  </footer>
+</main>
+
+<script>
+(() => {
+  const params = new URLSearchParams(location.search);
+  const queueSeconds = Math.max(1, Number(params.get("queue") || 8));
+  const socketPath = params.get("ws") || "/runtime";
+  const canvas = document.getElementById("scene");
+  const context = canvas.getContext("2d");
+  const queue = document.getElementById("queue");
+  const phase = document.getElementById("phase");
+  const queueTitle = document.getElementById("queueTitle");
+  const queueText = document.getElementById("queueText");
+  const ticksNode = document.getElementById("ticks");
+  const socketNode = document.getElementById("socket");
+  const framesNode = document.getElementById("frames");
+  const clockNode = document.getElementById("clock");
+  const transitionButton = document.getElementById("transition");
+
+  let ticks = 0;
+  let frames = 0;
+  let startedAt = Date.now();
+  let phaseName = "queue";
+  let socket = null;
+  let socketMessages = 0;
+  let socketSends = 0;
+  let connected = false;
+
+  function resize() {
+    const ratio = Math.min(devicePixelRatio || 1, 2);
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(rect.width * ratio));
+    canvas.height = Math.max(1, Math.round(rect.height * ratio));
+  }
+  new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  function paint() {
+    const width = canvas.width;
+    const height = canvas.height;
+    const t = performance.now() / 1000;
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, phaseName === "queue" ? "#102b3d" : "#102f24");
+    gradient.addColorStop(1, phaseName === "queue" ? "#071018" : "#071a16");
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+
+    const rings = 7;
+    for (let index = 0; index < rings; index += 1) {
+      const radius = (Math.min(width, height) * (0.08 + index * 0.055));
+      const wobble = Math.sin(t * 1.3 + index) * 0.05;
+      context.beginPath();
+      context.arc(
+        width / 2 + Math.cos(t * 0.55 + index) * width * wobble,
+        height / 2 + Math.sin(t * 0.72 + index) * height * wobble,
+        radius * (1 + wobble),
+        0,
+        Math.PI * 2
+      );
+      context.strokeStyle = phaseName === "queue"
+        ? `rgba(109,220,255,${0.16 + index * 0.025})`
+        : `rgba(100,255,190,${0.18 + index * 0.03})`;
+      context.lineWidth = Math.max(2, width * 0.003);
+      context.stroke();
+    }
+
+    const sweep = (t * 80) % (width + 160) - 80;
+    context.fillStyle = phaseName === "queue"
+      ? "rgba(109,220,255,.18)"
+      : "rgba(100,255,190,.2)";
+    context.fillRect(sweep, 0, 2, height);
+
+    context.fillStyle = "#f2fbff";
+    context.font = `700 ${Math.max(22, width * 0.055)}px -apple-system`;
+    context.textAlign = "center";
+    context.fillText(phaseName === "queue" ? "QUEUE" : "IN GAME", width / 2, height * 0.55);
+    context.font = `500 ${Math.max(12, width * 0.025)}px -apple-system`;
+    context.fillStyle = "rgba(230,248,255,.66)";
+    context.fillText(`t=${t.toFixed(1)}s  ${new Date().toLocaleTimeString()}`, width / 2, height * 0.62);
+    frames += 1;
+    framesNode.textContent = String(frames);
+    requestAnimationFrame(paint);
+  }
+  requestAnimationFrame(paint);
+
+  function enterGame(reason) {
+    if (phaseName === "game") return;
+    phaseName = "game";
+    startedAt = Date.now();
+    phase.textContent = "游戏页面 · " + reason;
+    queue.classList.add("hidden");
+    document.title = "Cloud Session Lab · In Game";
+    if (window.__airpipRuntimeProbe) window.__airpipRuntimeProbe.snapshot();
+  }
+
+  function connectSocket() {
+    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    socket = new WebSocket(`${scheme}//${location.host}${socketPath}`);
+    socketNode.textContent = "连接中";
+    socket.addEventListener("open", () => {
+      connected = true;
+      socketNode.textContent = "已连接";
+      socket.send(JSON.stringify({ type: "hello", phase: phaseName }));
+    });
+    socket.addEventListener("message", event => {
+      socketMessages += 1;
+      let payload = null;
+      try { payload = JSON.parse(event.data); } catch (_) {}
+      if (payload && payload.type === "tick") {
+        socketSends += 1;
+        socket.send(JSON.stringify({
+          type: "ack",
+          sequence: payload.sequence,
+          phase: phaseName,
+          ticks: ticks
+        }));
+      }
+      if (payload && payload.type === "start-game") enterGame("server");
+      socketNode.textContent = "消息 " + socketMessages;
+    });
+    socket.addEventListener("close", () => {
+      connected = false;
+      socketNode.textContent = "已断开";
+    });
+    socket.addEventListener("error", () => {
+      socketNode.textContent = "错误";
+    });
+  }
+
+  setInterval(() => {
+    ticks += 1;
+    ticksNode.textContent = String(ticks);
+    const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+    clockNode.textContent = `${String(Math.floor(elapsed / 60)).padStart(2, "0")}:${String(elapsed % 60).padStart(2, "0")}`;
+    if (phaseName === "queue" && elapsed >= queueSeconds) enterGame("timer");
+  }, 1000);
+
+  transitionButton.addEventListener("click", () => enterGame("user"));
+  document.addEventListener("visibilitychange", () => {
+    queueText.textContent = `页面可见性：${document.visibilityState}`;
+  });
+  window.addEventListener("online", () => { queueText.textContent = "网络已恢复"; });
+  window.addEventListener("offline", () => { queueText.textContent = "网络已断开"; });
+  connectSocket();
+
+  window.cloudSessionLab = {
+    snapshot: () => ({
+      phase: phaseName,
+      ticks,
+      frames,
+      socketMessages,
+      socketSends,
+      connected,
+      visibility: document.visibilityState
+    }),
+    enterGame
+  };
+})();
+</script>
+</body>
+</html>

@@ -33,6 +33,9 @@
 ## 4. 与 PiP 的关系
 
 - HTML5 PiP 由 WebKit 进入；App 不通过 `AVPictureInPictureController` 伪造视频通话 PiP。
+- 整页 PiP（`WebPagePictureInPictureSession`）使用 `AVPictureInPictureController` 的
+  sample-buffer 内容源，但它**没有音轨**：`pictureInPictureControllerShouldProhibitBackgroundAudioPlayback`
+  返回 `true`，不创建音频、不借用 `.playback` 会话维持页面或快照。
 - 音频会话不负责“让 PiP 出现”，只负责真实媒体播放的音频类别；PiP 是否出现由网页视频能力/用户点击/系统决定。
 - 如果 PiP 不出现，App 不会用音频后台模式假装成功；诊断与 UI 会显示原因。
 

@@ -6,7 +6,7 @@
 
 | 风险 | 相关条款/来源 | 影响 | 当前实现/缓解 | 发布前必须确认 |
 |---|---|---|---|---|
-| 后台模式滥用 | App Review **2.5.4**；[后台执行说明](https://developer.apple.com/documentation/uikit/about-the-background-execution-sequence) | 拒审/下架 | 仅声明 `audio`；只在真实媒体/PiP 可见时配置；不播放静音音频；设置可关闭；审核备注说明 | 审核备注 + 真机步骤；若 PiP 不可用则移除/关闭后台音频 |
+| 后台模式滥用 | App Review **2.5.4**；[后台执行说明](https://developer.apple.com/documentation/uikit/about-the-background-execution-sequence) | 拒审/下架 | 仅声明 `audio`；只在真实媒体/PiP 可见时配置；不播放静音音频；整页 PiP 明确禁止后台音频；设置可关闭；审核备注说明 | 审核备注 + 真机步骤；若 PiP 不可用则移除/关闭后台音频 |
 | 私有 API / 非公开能力 | **2.5.1** | 拒审/封号 | 无私有 API；无 WebView 视频层抓取；M4 Not Feasible；不伪造视频通话 PiP | 代码扫描/第三方依赖审计 |
 | 浏览器壳功能过薄 | **4.2 Minimum Functionality** | 拒审 | 提供媒体/PiP 能力探测、三层状态、诊断、恢复策略、离线测试页；不是纯网页套壳 | 说明核心价值；准备演示视频/审核备注 |
 | 未授权品牌/内容 | **5.2.1**、米哈游服务条款 | 侵权投诉/下架 | 不使用官方 Logo 冒充；App 名 Airpip；界面注明非官方；登录在官方网页 | 品牌/内容授权书面确认；元数据不暗示官方 |
@@ -22,6 +22,8 @@
 | 第三方认证域名 | 安全/审核 | 登录失败或开放重定向 | 允许已知认证伙伴；非官方主框架链接外部打开；不执行自定义 scheme | 真机测试各登录方式；必要时调整 allow-list |
 | 云游戏服务条款/反作弊 | 米哈游服务条款 | 账号封禁/服务中止 | 不自动点击、不绕过空闲超时、不注入业务 JS、不修改媒体；只读观测 | 法务/条款确认；真机自动战斗观察合规 |
 | 出口合规 | 出口合规 | 提交信息不符 | `ITSAppUsesNonExemptEncryption=false`；仅标准 HTTPS/TLS | 发布方确认 |
+| 整页 PiP 被视为“录屏/二次分发” | 2.5.1、5.2.1、DRM/版权 | 拒审或版权投诉 | 只截取用户正在浏览的原 WebView 视口，不下载/解密/转存媒体；不提供录制/导出；整页 PiP 仅在本机系统浮窗显示；不绕过 DRM | 审核备注说明用途与无录制能力；确认目标站点条款 |
+| 用 PiP/调度策略维持后台 | 2.5.4、4.2 | 拒审 | 不使用静音音频/伪造视频；`.none` 仅 Debug 实验，生产默认 `.suspend`；不宣称后台挂机 | 确认发布构建未开启实验开关；元数据无“后台挂机” |
 
 ## 2. 关键条款说明（需按最新原文核对）
 
@@ -32,6 +34,8 @@ Apple 要求 App 使用后台模式时必须有明确、正当、与用户可见
 - 唯一后台模式是 `audio`；
 - 只在真实媒体播放或 PiP 可见时配置 `AVAudioSession .playback`；
 - 不播放静音音频、不做位置/VoIP/截图保活；
+- 整页 PiP 使用 `AVSampleBufferDisplayLayer` 展示**原 WebView 的实时视口**，不是录制/下载媒体；
+  `pictureInPictureControllerShouldProhibitBackgroundAudioPlayback` 返回 `true`，不借音频保活；
 - 如果真机验证表明 PiP/音频不能成立，发布构建应移除 `audio` 后台模式或默认关闭音频，而不是换一种后台模式。
 - 审核备注应包含：真实媒体路径、操作步骤、PiP/音频预期、如何停止、为何不使用其他后台模式。
 - 详见 [background-audio.md](background-audio.md)。

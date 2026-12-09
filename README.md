@@ -2,18 +2,19 @@
 
 Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 默认不接收、不保存账号密码或令牌，可选的本机“记住密码”仅在用户明确开启后把凭据保存在本机 Keychain（不上传、不同步、可随时删除），也不宣称已经实现或验证“后台挂机”。
 
-> **发布状态（2026-12-04）**
+> **发布状态（2026-12-07）**
 > - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
-> - TestFlight：版本 `1.2.0`、build `26` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），内部组「内部测试」自动可见；包含浏览器多账户、可选本机“记住密码”与桌面版网页 fit-to-width 修复。
+> - TestFlight：`1.2.0 (26)` 已上线；下一版本 **`1.3.0 (27)` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），且已显式授权「内部测试」组（组内 build 列表可见）**。包含多账户入口移入「更多」菜单与多账户一次性解锁。
 > - App Store：**`1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`，submission `2dc57929-5a3a-4487-8932-2286af9cb855`）；上一个线上版本为 `1.1`。
+> - 下一版本源码 `1.3.0 (27)`：多账户入口移入「更多」菜单；多账户改为 StoreKit 一次性解锁（美国 US$0.99 / 中国大陆 ¥6.00）。**App 版本与 IAP 已于 2026-12-07 一起提交 App Review，状态 `WAITING_FOR_REVIEW`**（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`）。
 > - App Store 版本元数据、分类、年龄分级、免费价格、175 地区供应（含中国大陆）、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；`1.2.0` 的描述与“本次更新”已加入多账户和可选本机记住密码说明。
 > - App 隐私已发布“未收集数据”。
 >
 > **当前状态（2026-11-17）**
 > - 源码、工程配置、测试页与开发文档已实现；Debug/Release 构建、Release Archive 与 IPA 导出成功。
-> - 自动化测试 **233 项全部通过**（多标签、标签冷启动恢复、标签缩略图、媒体轮询调度、PiP 来源安全关闭、书签、地址栏/搜索、历史、隐私浏览、起始页、下载暂停/续传/分享、状态机、媒体探测、跨域 iframe、Canvas、登录弹窗、隐私脱敏、诊断导出、本地 HTTP 服务）。
-> - 另有 **13 项 XCUITest**：11 项在模拟器上真实点击通过（起始页入口、新建标签、标签页返回主页、书签/历史面板、地址栏导航、历史地址建议、冷启动标签恢复、单行控制栏原地编辑、全屏与退出全屏、工具栏收起为悬浮球并展开、横屏后悬浮球保持原边）；另 2 项设备专用测试在模拟器自动跳过。
-> - Release IPA **0.70 MB**（723,820 字节），`.app` 1.7 MB，主可执行文件 1.58 MB；无第三方依赖、无内嵌浏览器引擎/动态库。
+> - 当前自动化测试为 **361 项（5 跳过）**；其中 16 条失败记录来自 11 个 Keychain `-34018` 测试，在干净 `HEAD` 同样复现，与本功能无关。Web PiP 相关 57 项全部通过。旧版“233 项全部通过”为历史基线。
+> - XCUITest 现有 24 项：模拟器全量运行 2 项设备专用测试跳过、0 失败（2026-12-09）。真机 UI 仍未验证。
+> - 历史 Release IPA **0.70 MB**（723,820 字节）为重构基线；Web PiP 版本已重新归档/导出，体积与 SHA-256 见 [web-pip-engine.md](docs/web-pip-engine.md)。无第三方依赖、无内嵌浏览器引擎/动态库。
 > - 重构后的 Airpip 已在 iPhone 15 Pro 真机启动并显示起始页（系统画中画显示“支持”）。
 > - 真机 Debug 启动已用 Instruments `App Launch` 实测：进程→首帧 **258.5 ms**，进程→Foreground Active **280.1 ms**（[证据摘要](docs/evidence/device-launch-2026-11-17.txt)）。
 > - 云游戏 PiP 的场景 A–J（切标签后 PiP 持续、后台、关闭来源）仍未执行：需要测试者用自己账号登录并手动点击网页内 PiP 按钮；设备在采集后断开，相关项保持 **UNVERIFIED**。
@@ -40,10 +41,10 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 - 提供书签（文件夹/排序/持久化）、历史（搜索/删除/清空）、前进/后退、刷新/停止、分享、主页、标签切换等 Safari 式基础浏览功能。
 - 新标签显示浏览器首页；空白标签不会自动打开任何云游戏站点。
 - 标签页支持卡片预览（缩略图存 Caches）、数量角标、滑动/批量关闭、关闭其他/全部、最近关闭恢复。
-- 支持本地多浏览器账户（Profile）：每个账户独立 Cookie、localStorage、IndexedDB、标签页、历史、书签与最近关闭记录；默认账户沿用升级前的 `.default()` 数据空间和旧文件路径，新账户使用独立 UUID 数据存储。切换账户不重建 WebView、不打断 PiP，删除账户会清理对应数据空间。详见 [浏览器多账户说明](docs/browser-profiles.md)。
+- 支持本地多浏览器账户（Profile）：每个账户独立 Cookie、localStorage、IndexedDB、标签页、历史、书签与最近关闭记录；默认账户沿用升级前的 `.default()` 数据空间和旧文件路径，新账户使用独立 UUID 数据存储。切换账户不重建 WebView、不打断 PiP，删除账户会清理对应数据空间。多账户为一次性付费解锁（美国 US$0.99 / 中国大陆 ¥6.00），默认账户始终免费；账户入口在底部「更多」菜单和主页 Header。详见 [浏览器多账户说明](docs/browser-profiles.md)。
 - Safari 式非全屏布局：网页铺满全屏，底部玻璃控制栏浮在网页上方；内容初始避开顶部/底部安全区，滚动时可以滑到状态栏和底栏下方。
 - 底部控制栏始终单行，地址在胶囊内原地编辑；向下滚动时收缩，向上滑动或点地址栏时恢复原尺寸。
-- 底部栏拆成独立的液态玻璃块：返回圆钮、地址胶囊、标签方块、更多圆钮；更多菜单集中放桌面版、全屏、添加书签、分享、书签、历史、下载、主页和退出会话。
+- 底部栏拆成独立的液态玻璃块：返回圆钮、地址胶囊、标签方块、更多圆钮；多账户入口并入「更多」菜单，更多菜单集中放账户、桌面版、全屏、添加书签、分享、书签、历史、下载、主页和退出会话。
 - 支持 Safari 式“请求桌面版网站”：桌面 User-Agent + WebKit 桌面内容模式，可选 CSS 布局宽度（1024/1280/1440/1920）。所选宽度会在首次加载时按屏幕可视宽度自动等比适配（fit-to-width），支持双指缩放与横竖屏重新适配；可在设置或页面菜单切换，当前标签立即重载。
 - 可选“记住密码”（默认关闭）：用户确认保存后，网页登录账号/密码仅写入本机 Keychain（不上传、不同步、私密标签不参与），再次访问时需确认才填充；设置中可查看站点、删除单条或清空。详见 [记住密码说明](docs/remember-password.md)。
 - 地址输入会按历史记录和书签实时匹配，在输入框下方/上方给出建议；选择后直接打开。
@@ -58,6 +59,9 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 - 真机登录、Cookie、网页输入由官方网页自身处理；系统移动端 User-Agent 保持不变。
 - 页面加载后向每个 frame 注入只读媒体探测脚本，观测 `video`、`canvas`、`iframe`、`readyState`、PiP 能力与媒体事件；不采集媒体 URL。支持 open shadow DOM 内的视频（Web Component 播放器）。
 - 优先使用网页 HTML5 PiP；当原生 `evaluateJavaScript` 缺少用户激活时，提供页面内轻量 PiP 控件并如实提示。
+- 支持三种画中画模式：**自动**（先试网页视频 PiP，真实失败后回退整页）、**原生视频**（仅 HTML5 视频 PiP）、**整个网页**（把原 WebView 视口实时转成视频帧）。整页 PiP 使用 `WKWebView.takeSnapshot` → `CVPixelBufferPool` → `CMSampleBuffer` → `AVSampleBufferDisplayLayer` → `AVPictureInPictureController`，不创建第二个 WebView、不刷新页面、不切换账户数据空间。详见 [Web PiP Engine 实施报告](docs/web-pip-engine.md)。
+- 整页 PiP 期间持续观测页面心跳、最大心跳间隔、WebSocket 连接/收发计数、网络状态与 WebContent 终止；帧新鲜度不足会进入 `stale` 并限频恢复，不会用历史帧假装实时。
+- 提供 Debug A/B 实验（`-CFOpenSchedulingExperiment`）对照 `WKPreferences.inactiveSchedulingPolicy` 的 `suspend/throttle/none`，并把实测后台时长、心跳增量、帧增量、WS、内存导出为 JSON。策略实验不代表 iOS 后台执行资格，也不证明服务器会话持续。
 - 用独立状态机区分：PiP 浮窗是否显示、媒体是否仍有播放观测、服务器端会话是否持续（后者始终显示 UNVERIFIED）。
 - 统一媒体轮询调度：只有活动标签与 PiP 来源标签持有探测定时器（最多 2 个），进入后台全部停止；事件驱动为主，3 秒低频刷新仅作兜底。
 - PiP 全局生命周期：来源标签与当前选中标签解耦；关闭来源标签时先请求系统停止 PiP，收到离开事件（或 1.5 秒兜底）后才销毁 WebView；音频会话按全局 PiP 状态保持，不因切换标签被误关。
@@ -68,7 +72,7 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 ## 它不做什么
 
 - 不自动开始下一轮战斗、不做自动点击脚本、不绕过服务器空闲超时。
-- 不使用私有 API、静音音频保活、位置/VoIP 伪后台、后台截图转视频。
+- 不使用私有 API、静音音频保活、位置/VoIP 伪后台，也不用历史截图循环冒充实时画面。
 - 不忽略证书错误，不读取或打印 HttpOnly/登录令牌。
 - 不承诺 PiP 浮窗可直接操作游戏（必须点小窗回到 App）。
 - 不在官方页面之外收集账号密码，不接入自建服务器/第三方转码。
@@ -116,25 +120,29 @@ xcodebuild \
   test
 ```
 
-最近一次结果（2026-11-17，iPhone 17 Pro / iOS 26.3.1 模拟器）：
+最近一次结果（2026-12-09，iPhone 17 Pro / iOS 26.3.1 模拟器）：
 
 ```text
-Executed 222 tests, with 0 failures (0 unexpected)
-** TEST SUCCEEDED **
+Executed 361 tests, with 5 skipped and 16 failures (10 unexpected)
 
 # UI 测试（另运行）
 xcodebuild ... -scheme AriunoUITests test
-Executed 5 tests, with 0 failures (0 unexpected)
+Executed 24 tests, with 2 skipped and 0 failures (0 unexpected)
 ** TEST SUCCEEDED **
 ```
 
-测试包含：本地 HTTP 服务（Range/CORS/404/路径穿越）、WKWebView 媒体探测、跨域 iframe 独立上报、Canvas 分类、登录弹窗承载、PopUp 关闭不刷新主页面、跨 BrowserSession Cookie 持久化、SwiftUI host 重建后同一 WebView/页面状态、状态机、PiP 错误映射、恢复策略、隐私脱敏、诊断导出。
+16 条单元测试失败全部来自
+`CredentialAutofillTests` / `CredentialStoreTests` 的 Keychain `-34018`（11 个测试），
+在干净 `HEAD` 同样复现，与本功能无关；其余测试（含全部 Web PiP 套件）通过。
+
+测试包含：本地 HTTP 服务（Range/CORS/404/路径穿越）、WKWebView 媒体探测、跨域 iframe 独立上报、Canvas 分类、登录弹窗承载、PopUp 关闭不刷新主页面、跨 BrowserSession Cookie 持久化、SwiftUI host 重建后同一 WebView/页面状态、状态机、PiP 错误映射、恢复策略、隐私脱敏、诊断导出；整页 PiP 的像素管线、背压、恢复、心跳间隔、WebSocket 计数、排队→游戏与同一 WebView。
 
 ## 手动测试页
 
 在 App 内打开 **设置 → 测试页实验室**（Debug 构建），或使用 Debug 启动参数：
 
 - `-CFOpenTestLab`：打开测试页实验室
+- `-CFOpenSchedulingExperiment`：打开调度策略 A/B 实验（可加 `-CFSchedulePolicy suspend|throttle|none -CFSchedulePagePiP 1|0` 自动开始）
 - `-CFOpenLocalGame`：把离线视频页加载进真实 BrowserView 外壳
 - `-CFOpenDiagnostics` / `-CFOpenSettings` / `-CFOpenCapability`：打开对应调试界面
 - `-CFOpenBrowser`：进入浏览器界面（空白页）
@@ -145,6 +153,7 @@ Executed 5 tests, with 0 failures (0 unexpected)
 - `canvas-only.html`：仅 Canvas（PiP 反例）
 - `nested-iframe.html?child=...`：不同端口的跨域 iframe（每 frame 独立探测）
 - `login-popup.html` / `popup-target.html`：`window.open` / `target=_blank` 登录弹窗样例
+- `cloud-session-lab.html`：通用“排队 → 游戏”页（Canvas 动画 + 真实 WebSocket tick/ack），用于整页 PiP 与后台连续性测试
 
 在 Safari 中手动测试时，可在 `CloudFloat/TestPages` 目录用 `python3 -m http.server`（另一起一个端口做跨域）加载这些页面。详见 [docs/qa-matrix.md](docs/qa-matrix.md)。
 
@@ -164,7 +173,7 @@ CloudFloat/
 │   ├── UI/                         # 起始页 / 浏览器壳 / 标签 / 书签 / 历史 / 下载 / 诊断 / 设置
 │   ├── Developer/                  # 回环测试服务器、测试页实验室
 │   ├── TestPages/                  # 离线 HTML/视频测试资源
-│   └── Tests/                      # 222 项自动化测试
+│   └── Tests/                      # 361 项自动化测试（5 跳过；11 个 Keychain 用例在模拟器因 -34018 失败，HEAD 同样复现）
 ├── docs/                           # 可行性、架构、QA、限制、报告、隐私与审核风险
 └── artifacts/                      # 构建/截图原始证据（非源码）
 ```
@@ -173,6 +182,7 @@ CloudFloat/
 
 - [M0 可行性报告（含真机手工验证步骤与记录模板）](docs/feasibility.md)
 - [架构说明](docs/architecture.md)
+- [Web PiP Engine 实施报告（整页画中画 / A/B 实验 / 真机步骤）](docs/web-pip-engine.md)
 - [测试矩阵与 30 分钟记录模板](docs/qa-matrix.md)
 - [已知限制与 UNVERIFIED 清单](docs/known-limitations.md)
 - [实施报告（构建/测试/交付物映射）](docs/implementation-report.md)

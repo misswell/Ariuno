@@ -84,10 +84,18 @@ struct SettingsView: View {
 
             Section {
                 Toggle("显示网页内 PiP 按钮（可拖动）", isOn: $settings.enableInPagePiPButton)
+                Picker("画中画模式", selection: $settings.pipMode) {
+                    ForEach(PiPMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Text(settings.pipMode.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } header: {
                 Text("画中画")
             } footer: {
-                Text("WebKit 要求来自网页内容的真实点击才能进入 HTML5 PiP。PiP 入口只有网页内一个按钮：按住即可拖动到任意位置，位置按站点记住；轻点进入画中画。关闭此开关可完全隐藏它。")
+                Text("自动模式优先使用网页自身的 HTML5 视频 PiP，失败后才回退到整个网页快照。整个网页模式不会重建、刷新或替换原 WKWebView；进入和退出都保留标签页、账户与登录会话。网页快照画中画本身不包含真实音频。")
             }
 
             Section {

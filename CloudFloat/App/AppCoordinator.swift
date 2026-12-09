@@ -13,6 +13,7 @@ enum DebugPresentation: String, Identifiable {
     case diagnostics
     case settings
     case capability
+    case schedulingExperiment
 
     var id: String { rawValue }
 }
@@ -131,6 +132,8 @@ final class AppCoordinator: ObservableObject {
     /// Owns every profile's metadata and lazy runtimes. External code keeps using `tabs`,
     /// `library`, `bookmarks` and `browser`; those now resolve to the active profile.
     let profileManager: BrowserProfileManager
+    /// One-time StoreKit entitlement for creating and switching browser profiles.
+    let profileUnlock: ProfileUnlockStore
     let shortcuts: StartPageShortcutStore
     let session: SessionMonitor
     let network: NetworkObserver
@@ -148,6 +151,11 @@ final class AppCoordinator: ObservableObject {
     var downloadManager: DownloadManager { tabs.downloadManager }
     var media: MediaDetector { browser.mediaDetector }
     var pip: WebPictureInPictureCoordinator { pipManager.coordinator(for: browser) }
+    var pagePiP: WebPagePictureInPictureSession { pipManager.pageSession(for: browser) }
+    var pipMode: PiPMode {
+        get { settings.pipMode }
+        set { settings.pipMode = newValue }
+    }
     var cookieStore: CookieStore { browser.cookieStore }
 
     @Published var route: AppRoute = .home
@@ -177,6 +185,7 @@ final class AppCoordinator: ObservableObject {
         recentlyClosed: RecentlyClosedStore? = nil,
         tabPersistence: TabSessionStore? = nil,
         profileStore: BrowserProfileStore? = nil,
+        profileUnlock: ProfileUnlockStore? = nil,
         userDefaults: UserDefaults? = nil,
         removeProfileWebsiteData: ((UUID) async throws -> Void)? = nil
     ) {
@@ -191,6 +200,21 @@ final class AppCoordinator: ObservableObject {
             allowedFileDirectory: Bundle.main.resourceURL?.appendingPathComponent("TestPages")
         )
         let defaults = userDefaults ?? .standard
+        #if DEBUG
+        // QA-only reset hook for deterministic UI tests. Never enabled in Release.
+        if ProcessInfo.processInfo.arguments.contains("-CFResetProfiles") {
+            defaults.removeObject(forKey: ProfileUnlockStore.cachedUnlockKey)
+        }
+        let forceProfilesUnlocked: Bool? =
+            ProcessInfo.processInfo.arguments.contains("-CFUnlockProfiles") ? true : nil
+        #else
+        let forceProfilesUnlocked: Bool? = nil
+        #endif
+        let unlockStore = profileUnlock ?? ProfileUnlockStore(
+            defaults: defaults,
+            forcedUnlocked: forceProfilesUnlocked
+        )
+        self.profileUnlock = unlockStore
         let store = profileStore ?? BrowserProfileStore(defaults: defaults)
         #if DEBUG
         // QA-only reset hook for deterministic UI tests. Never enabled in Release.
@@ -249,6 +273,8 @@ final class AppCoordinator: ObservableObject {
             debugPresentation = .settings
         } else if arguments.contains("-CFOpenCapability") {
             debugPresentation = .capability
+        } else if arguments.contains("-CFOpenSchedulingExperiment") {
+            debugPresentation = .schedulingExperiment
         }
         if arguments.contains("-CFOpenLocalGame") {
             Task { @MainActor in
@@ -277,7 +303,8 @@ final class AppCoordinator: ObservableObject {
         case .background:
             diagnostics.info(.app, "scene.background", "进入后台；保留 WebView，不自动重载")
             session.appDidEnterBackground()
-            if let source = pipManager.activePiPTabID {
+            pipManager.pageSessions.values.forEach { $0.handleAppPhase(background: true) }
+            if let source = pipManager.systemPiPSourceTabID {
                 diagnostics.info(
                     .pip,
                     "pip.background_retained",
@@ -295,7 +322,8 @@ final class AppCoordinator: ObservableObject {
         case .active:
             diagnostics.info(.app, "scene.active", "回到前台；继续使用现有页面")
             session.appDidBecomeActive()
-            if let source = pipManager.activePiPTabID {
+            pipManager.pageSessions.values.forEach { $0.handleAppPhase(background: false) }
+            if let source = pipManager.systemPiPSourceTabID {
                 diagnostics.info(
                     .pip,
                     "pip.foreground_retained",
@@ -360,7 +388,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func activateTab(_ tabSession: BrowserSession) {
-        let pipSourceBeforeSwitch = pipManager.activePiPTabID
+        let pipSourceBeforeSwitch = pipManager.systemPiPSourceTabID
         // A caller holding a session from another profile (for example a PiP status entry)
         // switches accounts first instead of silently activating a hidden tab.
         if tabSession.profileID != profileManager.activeProfileID {
@@ -509,6 +537,9 @@ final class AppCoordinator: ObservableObject {
         // A brand-new tab shows the browser start page; only explicit URLs open web content.
         route = url == nil ? .home : .game
         hasStartedBrowser = true
+        // `session` describes the selected tab only. Creating a tab changes that selection,
+        // so its media/PiP observations must not leak from the previously selected tab.
+        session.resetForTabSwitch(hasLoadedPage: newTab.hasLoadedPage)
         updateMediaScheduling()
         if let pipSource {
             diagnostics.info(
@@ -546,7 +577,7 @@ final class AppCoordinator: ObservableObject {
     }
 
     func exitSession() {
-        if pipManager.activePiPTabID != nil {
+        if pipManager.isSystemPiPActive {
             pipManager.exitActivePiP()
         }
         browser.resetToBlank()
@@ -567,7 +598,7 @@ final class AppCoordinator: ObservableObject {
     private func updateMediaScheduling() {
         let appIsForeground = session.appIsForeground
         let browserActive = hasStartedBrowser && route == .game
-        let pipSourceID = pipManager.activePiPTabID
+        let pipSourceID = pipManager.systemPiPSourceTabID
         // Every profile is considered so an active PiP source keeps its clock, but only the
         // currently displayed profile's active tab is treated as the active browser tab.
         for tab in profileManager.allSessions {
@@ -593,16 +624,98 @@ final class AppCoordinator: ObservableObject {
 
 
     func requestPictureInPicture() async -> PiPRequestOutcome {
-        session.pipRequestStarted()
-        let outcome = await pipManager.requestPiP(for: browser)
-        if case .failure(let reason, _) = outcome {
-            session.pipRequestFailed(reason: reason)
+        switch settings.pipMode {
+        case .entirePage:
+            return await requestEntirePagePiP()
+        case .nativeVideo:
+            session.pipRequestStarted()
+            let outcome = await pipManager.requestPiP(for: browser)
+            if case .failure(let reason, _) = outcome {
+                session.pipRequestFailed(reason: reason)
+            }
+            return outcome
+        case .automatic:
+            session.pipRequestStarted()
+            let outcome = await pipManager.requestPiP(for: browser)
+            if outcome.isSuccess {
+                return outcome
+            }
+            // Automatic mode falls back only after the real HTML5 attempt fails. It never
+            // fabricates a video PiP success, and the page remains the original WebView.
+            let pageOutcome = await requestEntirePagePiP(startNewRequest: false)
+            // A page failure is reported once by `handlePagePiPState(.failed)`.
+            return pageOutcome
         }
-        return outcome
+    }
+
+    func requestWebPagePictureInPicture() async -> PiPRequestOutcome {
+        await requestEntirePagePiP()
+    }
+
+    func stopWebPagePictureInPicture() {
+        pipManager.stopPagePiP(for: browser)
+    }
+
+    private func requestEntirePagePiP(startNewRequest: Bool = true) async -> PiPRequestOutcome {
+        if startNewRequest {
+            session.pipRequestStarted()
+        }
+        do {
+            try await pipManager.startPagePiP(for: browser, mode: .entirePage)
+            diagnostics.info(
+                .pip,
+                "pip.page_started",
+                "网页快照画中画已启动",
+                [
+                    "source": Self.shortTabID(browser.id),
+                    "scheduling": FeatureFlags.inactiveSchedulingExperiment.rawValue
+                ]
+            )
+            return .success(method: "sample-buffer-page")
+        } catch {
+            let message = error.localizedDescription
+            // The page session's `.failed` state callback reports the failure exactly once.
+            // Reporting here as well would double-count the attempt.
+            diagnostics.error(
+                .pip,
+                "pip.page_start_failed",
+                message,
+                ["source": Self.shortTabID(browser.id)]
+            )
+            return .failure(reason: .unknown, detail: message)
+        }
     }
 
     func exitPictureInPicture() {
+        pipManager.stopPagePiP(for: browser)
         pipManager.exitPiP(for: browser)
+    }
+
+    /// Ends whichever PiP source owns the system window, even when the selected tab differs.
+    func exitActivePictureInPicture() {
+        pipManager.exitActivePiP()
+        updateMediaScheduling()
+    }
+
+    var pagePiPMetrics: WebPagePiPMetrics {
+        pipManager.pageSessions[browser.id]?.metrics ?? WebPagePiPMetrics()
+    }
+
+    var pagePiPState: WebPagePiPSessionState {
+        pipManager.pageSessions[browser.id]?.state ?? .idle
+    }
+
+    /// Measured whole-page PiP evidence for the diagnostics export.
+    var pagePiPExportSnapshot: WebPagePiPExportSnapshot? {
+        let session = pipManager.activePagePiPSession
+            ?? pipManager.pageSessions[browser.id]
+        guard let session, session.metrics.startedAt != nil else { return nil }
+        return WebPagePiPExportSnapshot(
+            metrics: session.metrics,
+            state: session.state,
+            schedulingPolicy: session.schedulingPolicy,
+            pipMode: settings.pipMode
+        )
     }
 
     func makePiPCapabilityReport(refresh: Bool = true) -> PiPCapabilityReport {
@@ -766,10 +879,15 @@ final class AppCoordinator: ObservableObject {
                == activeProfileID {
             pipManager.exitActivePiP()
         }
+        if let sourceID = pipManager.activePagePiPTabID,
+           profileManager.allSessions.first(where: { $0.id == sourceID })?.profileID
+               == activeProfileID {
+            pipManager.exitActivePiP()
+        }
         browser.resetToBlank()
         session.userExited()
         // Keep the tab host mounted while another profile still provides system PiP.
-        hasStartedBrowser = pipManager.activePiPTabID != nil
+        hasStartedBrowser = pipManager.isSystemPiPActive
         route = .home
         updateMediaScheduling()
         recovery.reset()
@@ -805,7 +923,7 @@ final class AppCoordinator: ObservableObject {
     /// Name of the account that owns the current system PiP, if any. Used to explain why the
     /// floating window belongs to another account after a switch.
     var pipSourceProfileName: String? {
-        guard let tabID = pipManager.activePiPTabID,
+        guard let tabID = pipManager.systemPiPSourceTabID,
               let session = profileManager.allSessions.first(where: { $0.id == tabID }) else {
             return nil
         }
@@ -936,6 +1054,7 @@ final class AppCoordinator: ObservableObject {
     func shutdown() {
         toastTask?.cancel()
         toastTask = nil
+        profileUnlock.stop()
         pendingPiPCloseTasks.values.forEach { $0.cancel() }
         pendingPiPCloseTasks.removeAll()
         cancellables.removeAll()
@@ -1032,6 +1151,11 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func wire() {
+        profileUnlock.objectWillChange
+            .sink { [weak self] in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
         profileManager.onRuntimeCreated = { [weak self] runtime in
             self?.wire(runtime: runtime)
         }
@@ -1089,6 +1213,28 @@ final class AppCoordinator: ObservableObject {
             .store(in: &cancellables)
         pipManager.onAnyChange = { [weak self] in
             self?.objectWillChange.send()
+        }
+        pipManager.onStateChanged = { [weak self] tabID, state in
+            guard let self, tabID == self.browser.id else { return }
+            self.handlePiPState(state)
+        }
+        pipManager.onOutcome = { [weak self] tabID, outcome, availability in
+            guard let self, tabID == self.browser.id else { return }
+            self.logPiPOutcome(outcome, availability: availability)
+        }
+        pipManager.onPagePiPStateChanged = { [weak self] tabID, state in
+            self?.handlePagePiPState(state, tabID: tabID)
+        }
+        pipManager.onPagePiPMetricsChanged = { [weak self] tabID, metrics in
+            self?.handlePagePiPMetrics(metrics, tabID: tabID)
+        }
+        pipManager.onPagePiPRestoreRequested = { [weak self] tabID in
+            guard let self,
+                  let session = self.profileManager.allSessions.first(where: { $0.id == tabID })
+            else { return }
+            // Restoring from the system PiP window must bring back the original tab and
+            // profile without rebuilding or reloading its WebView.
+            self.activateTab(session)
         }
         session.onDiagnostic = { [weak self] severity, code, message, metadata in
             self?.diagnostics.record(
@@ -1168,6 +1314,12 @@ final class AppCoordinator: ObservableObject {
         manager.sessions.forEach { configure($0) }
         manager.onSessionEvent = { [weak self] session, event in
             guard let self else { return }
+            if case .webContentProcessTerminated = event {
+                self.pipManager.pageSessions[session.id]?.handleProcessTermination()
+            }
+            if case .loadStarted = event {
+                self.pipManager.pageSessions[session.id]?.handleNavigationStarted()
+            }
             guard session === self.browser else {
                 // Log failures for background tabs/profiles without hijacking the active tab.
                 if case .webContentProcessTerminated = event {
@@ -1249,7 +1401,8 @@ final class AppCoordinator: ObservableObject {
     }
 
     private func configure(_ session: BrowserSession) {
-        pipManager.coordinator(for: session)
+        _ = pipManager.coordinator(for: session)
+        _ = pipManager.pageSession(for: session)
         session.onCredentialPrompt = { prompt, completion in
             Task { @MainActor in
                 CredentialPromptPresenter.present(prompt, completion: completion)
@@ -1473,6 +1626,69 @@ final class AppCoordinator: ObservableObject {
         updateAudioSession()
     }
 
+    private func handlePagePiPState(_ state: WebPagePiPSessionState, tabID: UUID) {
+        guard let tabSession = profileManager.allSessions.first(where: { $0.id == tabID }) else {
+            return
+        }
+        switch state {
+        case .active:
+            if tabSession.id == browser.id {
+                session.pipBecameActive()
+            }
+            diagnostics.info(
+                .pip,
+                "pip.page_active",
+                "整个网页画中画已激活",
+                ["source": Self.shortTabID(tabID)]
+            )
+        case .idle:
+            if tabSession.id == browser.id, session.pipVisible {
+                session.pipBecameInactive()
+            }
+            diagnostics.info(
+                .pip,
+                "pip.page_stopped",
+                "整个网页画中画已停止；服务器会话 UNVERIFIED",
+                ["source": Self.shortTabID(tabID)]
+            )
+        case .failed(let message):
+            if tabSession.id == browser.id {
+                session.pipRequestFailed(reason: .unknown)
+            }
+            diagnostics.error(
+                .pip,
+                "pip.page_failed",
+                message,
+                ["source": Self.shortTabID(tabID)]
+            )
+        case .starting, .stopping:
+            break
+        }
+        if tabSession.id == browser.id {
+            updateAudioSession()
+        }
+    }
+
+    private func handlePagePiPMetrics(_ metrics: WebPagePiPMetrics, tabID: UUID) {
+        guard settings.verboseDiagnostics,
+              tabID == browser.id,
+              pipManager.activePagePiPTabID == tabID
+        else { return }
+        diagnostics.debug(
+            .pip,
+            "pip.page_metrics",
+            "网页画中画指标",
+            [
+                "frames": String(metrics.framesEnqueued),
+                "fps": String(format: "%.1f", metrics.averageFramesPerSecond),
+                "heartbeats": String(metrics.heartbeatCount),
+                "wsMessages": String(metrics.webSocketMessageCount),
+                "background": String(format: "%.0f", metrics.backgroundDuration),
+                "memoryMB": String(metrics.memoryFootprintBytes / 1_048_576)
+            ]
+        )
+    }
+
     private func logPiPOutcome(_ outcome: PiPRequestOutcome, availability: PiPAvailability) {
         switch outcome {
         case .success(let method):
@@ -1540,11 +1756,13 @@ final class AppCoordinator: ObservableObject {
         // Audio state is global: a PiP window may belong to a background tab, so it must not
         // be deactivated just because the selected tab changed. Background playback without
         // PiP is still never used as a keep-alive trick.
-        let pipActive = pipManager.activePiPTabID != nil
+        let videoPiPActive = pipManager.activePiPTabID != nil
         let activeTabMediaPlaying = session.mediaPlayingObserved && session.appIsForeground
         audioSession.update(
-            isMediaPlaying: activeTabMediaPlaying || pipActive,
-            isPiPActive: pipActive,
+            isMediaPlaying: activeTabMediaPlaying || videoPiPActive,
+            // Whole-page snapshot PiP has no genuine audio track. Merely showing that window
+            // must never activate AVAudioSession or serve as a keep-alive.
+            isPiPActive: videoPiPActive,
             enabled: settings.enableBackgroundAudio,
             appIsForeground: session.appIsForeground
         )
@@ -1552,7 +1770,7 @@ final class AppCoordinator: ObservableObject {
 
     /// True while any tab owns the single system PiP window, independent of selection.
     var isAnyPiPActive: Bool {
-        pipManager.activePiPTabID != nil
+        pipManager.isSystemPiPActive
     }
 
     private var appVersion: String {

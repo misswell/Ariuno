@@ -91,6 +91,7 @@ final class DesktopModeUITests: XCTestCase {
         let toggle = desktopToggle
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "更多菜单应提供桌面版网站开关")
         toggle.tap()
+        dismissMoreMenuIfNeeded()
         attach("desktop-after-menu-toggle")
 
         let desktopMeta = webView.staticTexts.matching(
@@ -107,6 +108,7 @@ final class DesktopModeUITests: XCTestCase {
         XCTAssertTrue(toggleAgain.waitForExistence(timeout: 5))
         attach("before-toggle-off")
         toggleAgain.tap()
+        dismissMoreMenuIfNeeded()
         sleep(3)
         attach("after-toggle-off-tap")
 
@@ -150,11 +152,24 @@ final class DesktopModeUITests: XCTestCase {
     }
 
     private func openMoreMenu() {
+        // A menu Toggle can keep the menu open after changing its value. Do not
+        // tap the More button again while the menu is already present.
+        if desktopToggle.exists { return }
         let more = app.buttons["更多操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 10), "更多按钮不存在")
         more.tap()
         // The SwiftUI menu animates in; tapping its last row too early is unreliable.
         sleep(1)
+    }
+
+    private func dismissMoreMenuIfNeeded() {
+        guard desktopToggle.exists else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.4)).tap()
+        let dismissed = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: desktopToggle
+        )
+        _ = XCTWaiter.wait(for: [dismissed], timeout: 5)
     }
 
     private func attach(_ name: String) {

@@ -32,7 +32,8 @@
 - 浏览器入口与官方登录（真机 T02 PASS）；
 - 本地/游戏实时 PiP 能力与原因反馈（T01/T03 PASS，单次）；
 - 会话状态机、UNVERIFIED 三层状态、诊断导出、用户确认恢复；
-- 222 项自动化测试通过；
+- 当前自动化测试为 361 项（5 跳过；11 个 Keychain 测试因模拟器 `-34018` 失败，干净 HEAD
+  同样复现）；Web PiP 相关 57 项全部通过。旧版“222 项”为历史基线；
 - 完整失败证据与说明：[real-device-verification.md](real-device-verification.md)、[known-limitations.md](known-limitations.md)。
 
 **不交付**“可后台挂机”结论，不使用自动点击/伪造输入/私有 API 绕过 `-1022`。

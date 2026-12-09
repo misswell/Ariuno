@@ -176,6 +176,7 @@ struct DiagnosticsView: View {
             let url = try ExportDiagnostics.writeTemporaryFile(
                 events: diagnostics.events,
                 session: coordinator.session.diagnosticsSnapshot,
+                webPagePiP: coordinator.pagePiPExportSnapshot,
                 format: format
             )
             shareURL = url
@@ -189,7 +190,8 @@ struct DiagnosticsView: View {
         do {
             let data = try ExportDiagnostics.jsonData(
                 events: diagnostics.events,
-                session: coordinator.session.diagnosticsSnapshot
+                session: coordinator.session.diagnosticsSnapshot,
+                webPagePiP: coordinator.pagePiPExportSnapshot
             )
             guard let text = String(data: data, encoding: .utf8) else {
                 errorMessage = "无法生成 JSON 文本"

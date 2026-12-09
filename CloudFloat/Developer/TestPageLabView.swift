@@ -7,6 +7,7 @@ enum TestLabPage: String, CaseIterable, Identifiable {
     case canvasOnly
     case nestedIframe
     case loginPopup
+    case cloudSessionLab
 
     var id: String { rawValue }
 
@@ -16,6 +17,7 @@ enum TestLabPage: String, CaseIterable, Identifiable {
         case .canvasOnly: return "仅 Canvas"
         case .nestedIframe: return "跨域 iframe"
         case .loginPopup: return "登录弹窗"
+        case .cloudSessionLab: return "排队 → 游戏"
         }
     }
 
@@ -25,6 +27,7 @@ enum TestLabPage: String, CaseIterable, Identifiable {
         case .canvasOnly: return "canvas-only.html"
         case .nestedIframe: return "nested-iframe.html"
         case .loginPopup: return "login-popup.html"
+        case .cloudSessionLab: return "cloud-session-lab.html"
         }
     }
 }
@@ -48,10 +51,16 @@ final class TestPageLabModel: ObservableObject {
     @Published private(set) var lastEventDescription = "—"
     @Published private(set) var lastSnapshotAt: Date?
     @Published private(set) var lastPiPResult: String?
+    @Published private(set) var pagePiPState: WebPagePiPSessionState = .idle
+    @Published private(set) var pagePiPMetrics = WebPagePiPMetrics()
+    @Published private(set) var runtimeSummary = "尚未收到心跳"
+    @Published private(set) var frameSummary = "尚未启动网页快照管线"
     @Published var errorMessage: String?
 
     let webView: WKWebView
     let detector: MediaDetector
+    let runtimeMonitor: WebPageRuntimeMonitor
+    private(set) var pagePiPSession: WebPagePictureInPictureSession?
 
     private var primaryServer: LocalHTTPServer?
     private var secondaryServer: LocalHTTPServer?
@@ -73,7 +82,9 @@ final class TestPageLabModel: ObservableObject {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let detector = MediaDetector(configuration: configuration, inPageControlEnabled: true)
+        let runtimeMonitor = WebPageRuntimeMonitor(configuration: configuration)
         self.detector = detector
+        self.runtimeMonitor = runtimeMonitor
         self.webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -83,6 +94,14 @@ final class TestPageLabModel: ObservableObject {
         webView.isInspectable = true
         #endif
         detector.attach(webView: webView)
+        runtimeMonitor.attach(webView: webView)
+        detector.onUserScriptNeedsReinstall = { [weak self] in
+            self?.installUserScripts()
+        }
+        installUserScripts()
+        runtimeMonitor.onEvent = { [weak self] event in
+            self?.handleRuntimeEvent(event)
+        }
         detector.onSnapshot = { [weak self] aggregate, _ in
             self?.aggregate = aggregate
             self?.lastSnapshotAt = Date()
@@ -96,6 +115,36 @@ final class TestPageLabModel: ObservableObject {
         }
         detector.onProbeError = { [weak self] message in
             self?.errorMessage = message
+        }
+    }
+
+    private func installUserScripts() {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(WebPageRuntimeMonitor.makeUserScript())
+        if let mediaScript = detector.currentUserScript {
+            controller.addUserScript(mediaScript)
+        }
+    }
+
+    private func handleRuntimeEvent(_ event: WebPageRuntimeEvent) {
+        switch event {
+        case .snapshot(let snapshot):
+            runtimeSummary = [
+                snapshot.visibility,
+                "\(snapshot.heartbeatCount) ticks",
+                snapshot.online ? "online" : "offline",
+                "ws \(snapshot.webSocketOpenCount)/\(snapshot.webSocketMessageCount)",
+                snapshot.title ?? ""
+            ].filter { !$0.isEmpty }.joined(separator: " · ")
+        case .heartbeatStale(let age):
+            runtimeSummary = "心跳已 \(Int(age)) 秒未更新"
+        case .networkChanged(let online):
+            runtimeSummary = online ? "页面恢复在线" : "页面离线"
+        case .webSocketChanged(let aggregate):
+            runtimeSummary = "WebSocket 打开 \(aggregate.webSocketOpenCount)，收到 \(aggregate.webSocketMessageCount)，发送 \(aggregate.webSocketSentCount)"
+        case .processTerminated:
+            runtimeSummary = "WebContent 进程已终止"
         }
     }
 
@@ -132,6 +181,15 @@ final class TestPageLabModel: ObservableObject {
             components?.queryItems = [URLQueryItem(name: "child", value: childURL.absoluteString)]
             urls[.nestedIframe] = components?.url
             urls[.loginPopup] = primaryBase.appendingPathComponent(TestLabPage.loginPopup.filename)
+            var cloudComponents = URLComponents(
+                url: primaryBase.appendingPathComponent(TestLabPage.cloudSessionLab.filename),
+                resolvingAgainstBaseURL: false
+            )
+            cloudComponents?.queryItems = [
+                URLQueryItem(name: "queue", value: "8"),
+                URLQueryItem(name: "ws", value: "/runtime")
+            ]
+            urls[.cloudSessionLab] = cloudComponents?.url
 
             started = true
             isRunning = true
@@ -146,8 +204,11 @@ final class TestPageLabModel: ObservableObject {
     }
 
     func stop() {
+        pagePiPSession?.stop()
+        pagePiPSession = nil
         detector.stopPolling()
         detector.shutdown()
+        runtimeMonitor.shutdown()
         primaryServer?.stop()
         secondaryServer?.stop()
         primaryServer = nil
@@ -180,6 +241,45 @@ final class TestPageLabModel: ObservableObject {
         case .failure(let reason, let detail):
             lastPiPResult = "失败：\(reason.userMessage)\(detail.map { "（\($0)）" } ?? "")"
         }
+    }
+
+    func startPagePiP() async {
+        if pagePiPSession == nil {
+            let session = WebPagePictureInPictureSession(
+                tabID: UUID(),
+                webView: webView,
+                runtimeMonitor: runtimeMonitor
+            )
+            session.onStateChanged = { [weak self] state in
+                self?.pagePiPState = state
+                if case .failed(let message) = state {
+                    self?.errorMessage = message
+                }
+            }
+            session.onMetricsChanged = { [weak self] metrics in
+                self?.pagePiPMetrics = metrics
+                self?.frameSummary = [
+                    "\(metrics.framesEnqueued) 帧",
+                    String(format: "%.1f fps", metrics.averageFramesPerSecond),
+                    "唯一画面 \(metrics.uniqueFrameSignatures)",
+                    "背压丢弃 \(metrics.framesDroppedForBackpressure)",
+                    "心跳 \(metrics.heartbeatCount)",
+                    "内存 \(metrics.memoryFootprintBytes / 1_048_576) MB"
+                ].joined(separator: " · ")
+            }
+            pagePiPSession = session
+        }
+        do {
+            try await pagePiPSession?.start(mode: .entirePage)
+            lastPiPResult = "网页快照 PiP 已请求；以系统浮窗实际出现为准"
+        } catch {
+            lastPiPResult = "网页快照 PiP 失败：\(error.localizedDescription)"
+        }
+    }
+
+    func stopPagePiP() {
+        pagePiPSession?.stop()
+        lastPiPResult = "已停止网页快照 PiP"
     }
 }
 
@@ -225,7 +325,23 @@ struct TestPageLabView: View {
                 }
             }
 
+            Section("网页运行时（真实 JS / WebSocket）") {
+                LabeledContent("运行时", value: lab.runtimeSummary)
+                LabeledContent("快照管线", value: lab.frameSummary)
+                LabeledContent("网页 PiP", value: lab.pagePiPState.displayText)
+                LabeledContent("心跳", value: "\(lab.pagePiPMetrics.heartbeatCount)")
+                LabeledContent("WebSocket 消息", value: "收 \(lab.pagePiPMetrics.webSocketMessageCount) / 发 \(lab.pagePiPMetrics.webSocketSentCount)")
+                LabeledContent("唯一画面", value: "\(lab.pagePiPMetrics.uniqueFrameSignatures)")
+                LabeledContent("后台累计", value: String(format: "%.1f 秒", lab.pagePiPMetrics.backgroundDuration))
+                LabeledContent("内存", value: "\(lab.pagePiPMetrics.memoryFootprintBytes / 1_048_576) MB")
+            }
+
             Section("操作") {
+                NavigationLink {
+                    SchedulingExperimentView()
+                } label: {
+                    Label("调度策略 A/B 实验", systemImage: "chart.bar.xaxis")
+                }
                 Button {
                     lab.reload()
                 } label: {
@@ -243,6 +359,18 @@ struct TestPageLabView: View {
                 } label: {
                     Label("尝试原生触发 PiP", systemImage: "pip.fill")
                 }
+                Button {
+                    Task { @MainActor in
+                        await lab.startPagePiP()
+                    }
+                } label: {
+                    Label("启动整个网页 PiP", systemImage: "rectangle.inset.filled.and.person.filled")
+                }
+                Button(role: .destructive) {
+                    lab.stopPagePiP()
+                } label: {
+                    Label("停止网页 PiP", systemImage: "pip.exit")
+                }
                 Toggle("网页内 PiP 控件", isOn: $lab.showInPageControl)
             }
 
@@ -251,6 +379,9 @@ struct TestPageLabView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("系统画中画通常只在真实 iPhone 上可用。模拟器可以验证 DOM 探测、Canvas/iframe 分类与错误映射，但不能证明 PiP 成功。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("“排队 → 游戏”页面使用真实 setInterval 心跳、WebSocket 每秒 tick/ack 和 Canvas 动画。模拟器可验证前台执行与画面变化；后台是否继续执行必须在真机 A/B 中记录，不能以浮窗存在代替。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Text("“尝试原生触发 PiP”走 evaluateJavaScript，通常缺少 WebKit 要求的用户激活，预期会失败并提示使用网页内按钮；该失败路径本身也是需要验证的行为。")
