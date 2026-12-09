@@ -135,8 +135,8 @@ git push origin main
 | App Store 版本 | 线上：**iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`）；下一版本 **`1.3.0 (27)` 已提交审核，状态 `WAITING_FOR_REVIEW`**，version ID `01a90a1d-a0d1-422f-872a-7115e5675540` |
 | 下一版本源码 | `1.3.0 (27)`：多账户入口移入「更多」菜单；多账户改为 StoreKit 一次性解锁。build 27 已上传 TestFlight，App 版本与 IAP 已于 2026-12-07 一起提交审核（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`） |
 | 多账户 IAP | IAP ID `6843209129`，Product ID `com.misswell.Ariuno.profiles.unlock`，非消耗型，状态 **`WAITING_FOR_REVIEW`**；美国 **US$0.99**、中国大陆 **¥6.00**，175 地区；中英文本地化、审核截图、价格计划、审核备注已填；IAP 版本 `d9d99493-4843-4a49-8b59-863e65ee208d` 已加入同一审核提交 |
-| TestFlight 构建 | build `1`–`26` 均已上传并处理完成；**build 27**（`1.3.0`）于 2026-12-05 上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），已显式加入「内部测试」组；**build 28**（`1.3.0`）用于验证 Web PiP Engine，上传与处理状态见下方 0.2 节 |
-| TestFlight 内部组 | 已创建「内部测试」（group ID `7b5d82a6-8d28-4a24-9779-f83e999b29f0`，`hasAccessToAllBuilds=false`）；`misswell@foxmail.com` 已加入并发送邀请；build 27 已通过 `asc builds add-groups` 显式授权；build 28 的授权与核验结果见 0.2 节 |
+| TestFlight 构建 | build `1`–`27` 均已上传并处理完成；**build 28**（`1.3.0`）于 2026-12-10 上传，状态 `VALID`（`usesNonExemptEncryption=false`），构建 ID `ef676704-3e99-4701-a7b4-f7b8a5c4a6b7` |
+| TestFlight 内部组 | 已创建「内部测试」（group ID `7b5d82a6-8d28-4a24-9779-f83e999b29f0`，`hasAccessToAllBuilds=false`）；`misswell@foxmail.com` 已加入；**build 28 已显式授权，组内 build 列表可见** |
 | App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；175 个地区（含中国大陆，CHN 状态 AVAILABLE）；内容权利声明；审核联系人/备注；`1.3.0` 描述、关键词、推广文本与“本次更新”已改为一次性多账户解锁说明 |
 | App Store 截图 | 已上传 3 张 iPhone 6.5" + 1 张 iPad 13" 截图 |
 | 年龄分级 | 已声明“无限制网页访问”；最终分级以 App Store Connect 计算为准 |
@@ -163,7 +163,8 @@ git push origin main
 | 自动化 | Web PiP 专项 57/57 PASS；全量 361 项（5 跳过，16 条已知 Keychain `-34018` 失败记录） |
 | XCUITest | 24 项，2 项设备专用测试跳过，0 失败（模拟器） |
 | 真机验收 | 系统 PiP、后台连续性、`.none` 收益、真实云游戏排队→游戏、内存/CPU 均为 **UNVERIFIED** |
-| TestFlight 上传 | 见本次执行记录 |
+| TestFlight 上传 | 2026-12-10 完成：`Upload succeeded` / `** EXPORT SUCCEEDED **`；build ID `ef676704-3e99-4701-a7b4-f7b8a5c4a6b7`，`VALID`，加密声明 `false`；已授权内部组并核验可见 |
+| 源码提交 | `main` @ `1496935`（Web PiP）与 `8cb0410`（多账户 StoreKit 解锁） |
 
 | 字段 | 值 |
 |---|---|
