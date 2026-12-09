@@ -13,38 +13,13 @@ struct BrowserProfilePickerView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(coordinator.profileManager.profiles) { profile in
-                        profileRow(profile)
-                    }
-                } header: {
-                    Text("浏览器账户")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("每个账户独立保存 Cookie、网站登录状态、标签页、历史记录与书签。切换账户不会退出登录，也不会刷新已打开的网页。")
-                        if let pipName = coordinator.pipSourceProfileName {
-                            Label(
-                                "画中画正在「\(pipName)」账户中播放",
-                                systemImage: "pip.fill"
-                            )
-                            .foregroundStyle(.tint)
-                        }
-                    }
-                }
-
-                Section {
-                    Button {
-                        editorTarget = .create
-                    } label: {
-                        Label("添加账户", systemImage: "plus.circle")
-                    }
-                    .accessibilityIdentifier("profile-add-button")
-                } footer: {
-                    Text("新账户从空白主页开始，不复制其他账户的登录状态。")
+            Group {
+                if coordinator.profileUnlock.isUnlocked {
+                    profileList
+                } else {
+                    BrowserProfileUnlockView(store: coordinator.profileUnlock)
                 }
             }
-            .listStyle(.insetGrouped)
             .navigationTitle("浏览器账户")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -62,15 +37,18 @@ struct BrowserProfilePickerView: View {
                     get: { pendingDeletion != nil },
                     set: { if !$0 { pendingDeletion = nil } }
                 ),
-                titleVisibility: .visible
-            ) {
+                titleVisibility: .visible,
+                presenting: pendingDeletion
+            ) { profile in
+                // SwiftUI writes `false` through the presentation binding before running the
+                // button action. Capture the profile in `presenting:` instead of reading
+                // `pendingDeletion`, which has already been cleared at that point.
                 Button("删除账户", role: .destructive) {
-                    guard let profile = pendingDeletion else { return }
                     pendingDeletion = nil
                     Task { await delete(profile) }
                 }
                 Button("取消", role: .cancel) { pendingDeletion = nil }
-            } message: {
+            } message: { _ in
                 Text(deletionMessage)
             }
             .alert(
@@ -85,6 +63,41 @@ struct BrowserProfilePickerView: View {
                 Text(errorMessage ?? "")
             }
         }
+    }
+
+    private var profileList: some View {
+        List {
+            Section {
+                ForEach(coordinator.profileManager.profiles) { profile in
+                    profileRow(profile)
+                }
+            } header: {
+                Text("浏览器账户")
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("每个账户独立保存 Cookie、网站登录状态、标签页、历史记录与书签。切换账户不会退出登录，也不会刷新已打开的网页。")
+                    if let pipName = coordinator.pipSourceProfileName {
+                        Label(
+                            "画中画正在「\(pipName)」账户中播放",
+                            systemImage: "pip.fill"
+                        )
+                        .foregroundStyle(.tint)
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    editorTarget = .create
+                } label: {
+                    Label("添加账户", systemImage: "plus.circle")
+                }
+                .accessibilityIdentifier("profile-add-button")
+            } footer: {
+                Text("新账户从空白主页开始，不复制其他账户的登录状态。")
+            }
+        }
+        .listStyle(.insetGrouped)
     }
 
     // MARK: - Rows
@@ -138,7 +151,7 @@ struct BrowserProfilePickerView: View {
                 }
                 if !profile.isDefault {
                     Button(role: .destructive) {
-                        pendingDeletion = profile
+                        presentDeletionConfirmation(for: profile)
                     } label: {
                         Label("删除账户…", systemImage: "trash")
                     }
@@ -164,6 +177,19 @@ struct BrowserProfilePickerView: View {
     }
 
     // MARK: - Actions
+
+    /// A `Menu` action can be followed by SwiftUI dismissing the menu and re-laying out the
+    /// list. Present the confirmation only after that dismissal, otherwise the dialog can be
+    /// swallowed by the menu's own presentation transaction on iOS 26.
+    private func presentDeletionConfirmation(for profile: BrowserProfile) {
+        pendingDeletion = nil
+        Task { @MainActor in
+            await Task.yield()
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            guard coordinator.profileManager.profile(withID: profile.id) != nil else { return }
+            pendingDeletion = profile
+        }
+    }
 
     private func switchTo(_ profile: BrowserProfile) {
         guard coordinator.switchProfile(id: profile.id) else { return }

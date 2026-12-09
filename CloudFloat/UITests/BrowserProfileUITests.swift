@@ -23,7 +23,7 @@ final class BrowserProfileUITests: XCTestCase {
     }
 
     private func launchClean(extra: [String] = []) {
-        app.launchArguments = ["-CFResetProfiles"] + extra
+        app.launchArguments = ["-CFResetProfiles", "-CFUnlockProfiles"] + extra
         app.launch()
     }
 
@@ -158,11 +158,43 @@ final class BrowserProfileUITests: XCTestCase {
         assertActiveProfileNamed("PersistedA")
 
         app.terminate()
-        app.launchArguments = []
+        app.launchArguments = ["-CFUnlockProfiles"]
         app.launch()
 
         assertActiveProfileNamed("PersistedA")
         openPicker()
         XCTAssertTrue(app.buttons["profile-row-PersistedA"].waitForExistence(timeout: 10))
+    }
+
+    func testLockedStateShowsUnlockPaywall() {
+        app.launchArguments = ["-CFResetProfiles"]
+        app.launch()
+        openPicker()
+
+        XCTAssertTrue(
+            app.staticTexts["profile-unlock-title"].waitForExistence(timeout: 10)
+        )
+        XCTAssertFalse(app.buttons["profile-add-button"].exists)
+        XCTAssertTrue(app.buttons["profile-unlock-buy-button"].exists)
+        XCTAssertTrue(app.buttons["profile-unlock-restore-button"].exists)
+
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "profile-unlock-paywall"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    func testAccountEntryIsAvailableFromBrowserMoreMenu() {
+        launchClean(extra: ["-CFOpenBrowser"])
+
+        let more = app.buttons["更多操作"]
+        XCTAssertTrue(more.waitForExistence(timeout: 20))
+        more.tap()
+
+        let account = app.buttons["浏览器账户"]
+        XCTAssertTrue(account.waitForExistence(timeout: 10))
+        account.tap()
+        XCTAssertTrue(app.navigationBars["浏览器账户"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["profile-add-button"].waitForExistence(timeout: 10))
     }
 }

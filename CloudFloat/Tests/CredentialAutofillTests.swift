@@ -198,7 +198,7 @@ final class CredentialAutofillTests: XCTestCase {
         let session = BrowserSession()
         defer { session.tearDown() }
         let scripts = session.configuration.userContentController.userScripts
-        XCTAssertEqual(scripts.count, 1)
+        XCTAssertEqual(scripts.count, 2, "runtime monitor + media probe")
         XCTAssertFalse(scripts.contains { $0.source.contains("cfCredentialAutofill") })
     }
 

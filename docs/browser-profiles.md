@@ -160,13 +160,13 @@ var browser: BrowserSession { tabs.activeSession }
 5. 成功后删除 `Profiles/<uuid>/`、该账户的 UserDefaults Key、账户元数据。
 6. WebKit 删除失败：保留账户元数据与本地数据，抛出可读错误，UI 显示“无法删除账户”，允许再次重试；不伪报成功。
 
-## 8. UI
+## 8. UI 与付费解锁
 
 新增 `CloudFloat/UI/BrowserProfilePickerView.swift`：
 
-- 浏览器工具栏新增紧凑账户头像入口（标签页按钮旁），不增加工具栏高度。
-- 主页 Header 右侧新增账户头像/下拉入口。
-- 设置页顶部新增“浏览器账户”入口。
+- 浏览器底部工具栏不再显示独立账户头像；账户入口移到地址栏右侧「更多」菜单的第一项，不占用工具栏宽度。
+- 主页 Header 右侧保留账户头像/下拉入口；设置页顶部保留“浏览器账户”入口。
+- 未解锁时，上述入口都会打开“浏览器账户”付费墙；已解锁时打开账户选择器。
 - 账户列表展示图标、名称、当前使用勾选、最近使用时间；点击立即切换。
 - 新建：名称输入 + 12 个预设 SF Symbol 图标；创建后自动切换并创建空白标签，不预置网站、不复制登录态。
 - 编辑：重命名、改图标、删除。
@@ -174,12 +174,40 @@ var browser: BrowserSession { tabs.activeSession }
 - 若 PiP 在其他账户运行，账户列表底部提示来源账户；切换时 Toast 提示 PiP 不会中断。
 - 使用原生 SwiftUI、系统颜色、现有液态玻璃体系；深/浅色随系统。
 
+### 8.1 多账户一次性解锁
+
+多账户是免费 App 内的一次性非消耗型购买（StoreKit 2）：
+
+| 项目 | 值 |
+|---|---|
+| Product ID | `com.misswell.Ariuno.profiles.unlock` |
+| App Store Connect IAP ID | `6843209129` |
+| 类型 | Non-consumable（一次性购买，永久解锁） |
+| 美国价格 | **US$0.99** |
+| 中国大陆价格 | **¥6.00**（手动覆盖 Apple 自动等化价 ¥8.00） |
+| 免费范围 | 默认账户浏览、标签、历史、书签等原有功能 |
+| 解锁范围 | 创建、切换、重命名、删除多个浏览器账户 |
+
+实现要点：
+
+- `ProfileUnlockStore` 使用 `Product.products` 加载商品、`product.purchase()` 发起购买、
+  `Transaction.currentEntitlements` 校验已有权益、`Transaction.updates` 监听 Ask to Buy 等
+  应用外完成的交易；恢复购买调用 `AppStore.sync()` 后重新校验权益。
+- 权益缓存在 `cf.browserProfiles.unlocked.v1`，离线启动时可用；StoreKit 可访问时以签名交易为准。
+- 只有 `verified` 交易会被接受并 `finish()`；`unverified` 显示校验失败，不发放权益。
+- 付费墙显示本地化价格、一次性买断说明、恢复购买和错误/待批准状态；默认账户始终免费。
+- StoreKit 只在账户 UI 首次出现时启动查询和交易监听，不在 App 启动时发起，避免 SwiftUI
+  在用户触摸手势期间刷新根视图。
+- Debug-only：`-CFUnlockProfiles` 强制解锁用于 UI 测试；`-CFResetProfiles` 同时清理解锁缓存。
+  Release 不包含这两个分支。
+- 已存在的多个账户不会被删除；升级后切换需要购买或恢复购买。默认账户数据不变。
+
 截图证据：
 
 ![主页账户入口](evidence/browser-profiles/home-profile-entry.png)
-![工具栏账户入口](evidence/browser-profiles/toolbar-profile-entry.png)
 ![账户选择器](evidence/browser-profiles/profile-picker.png)
 ![账户选择器（深色）](evidence/browser-profiles/profile-picker-dark.png)
+![付费墙](evidence/browser-profiles/profile-unlock-paywall.png)
 
 ## 9. 自动化测试结果
 
@@ -201,10 +229,10 @@ xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -configuration Release
 
 | 项目 | 结果 |
 |---|---|
-| 完整单元测试 `AriunoTests` | **304 / 304 通过，0 失败** |
-| 新增 Profile 专项测试 | **46 通过**（21 基础 + 8 隔离 + 6 迁移 + 11 标签/PiP） |
-| 完整 UI 测试 `AriunoUITests` | **22 执行 / 20 通过 / 2 既有设备专用跳过 / 0 失败** |
-| 新增账户 UI 测试 | **4 / 4 通过**（连续删除用例重复 3 次通过） |
+| 完整单元测试 `AriunoTests` | **308 / 308 通过，0 失败** |
+| 新增 Profile 专项测试 | **50 通过**（46 账户/隔离/迁移/标签/PiP + 4 解锁状态） |
+| 完整 UI 测试 `AriunoUITests` | **24 执行 / 22 通过 / 2 既有设备专用跳过 / 0 失败** |
+| 新增账户与付费 UI 测试 | **6 / 6 通过**（原有 4 项 + 未解锁付费墙 + 更多菜单入口） |
 | Release 模拟器构建 | **BUILD SUCCEEDED** |
 
 新增测试文件：
@@ -213,7 +241,8 @@ xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -configuration Release
 - `CloudFloat/Tests/BrowserProfileIsolationTests.swift`：Store 身份、Cookie 隔离与定向清除、Store 重建后 Cookie 保留、localStorage/IndexedDB 写入隔离与定向清除、target=_blank 继承账户、隐私 Store 按账户分离。
 - `CloudFloat/Tests/BrowserProfileMigrationTests.swift`：旧标签/历史/书签/最近关闭读取、旧文件不变、默认 Store Cookie 不清理、损坏元数据启动、默认 Runtime 事件绑定、活动账户重启恢复。
 - `CloudFloat/Tests/BrowserProfileTabTests.swift`：标签隔离与 WebView 对象稳定、新标签归属、跨账户媒体轮询、跨账户 PiP 与 deferred close、删除 PiP 账户阻止、清理范围、按账户标签持久化与重启恢复、新账户继承最新桌面设置。
-- `CloudFloat/UITests/BrowserProfileUITests.swift`：创建/切换/重命名/改图标、删除确认与成功、删除失败提示、重启后账户选择恢复。删除失败用例通过 Debug-only 启动参数 `-CFSimulateProfileRemovalFailure` 注入 WebKit 删除失败；Release 构建不包含该分支。
+- `CloudFloat/UITests/BrowserProfileUITests.swift`：创建/切换/重命名/改图标、删除确认与成功、删除失败提示、重启后账户选择恢复、未解锁付费墙展示、浏览器「更多」菜单账户入口。删除失败用例通过 Debug-only 启动参数 `-CFSimulateProfileRemovalFailure` 注入 WebKit 删除失败；Release 构建不包含该分支。
+- `CloudFloat/Tests/ProfileUnlockStoreTests.swift`：未购买默认锁定、缓存权益离线可用、强制锁定/解锁测试参数、Debug 绕过不写缓存。
 - `CloudFloat/TestPages/profile-storage-probe.html`：仅本机回环使用的 Cookie/localStorage/IndexedDB 隔离测试页；不涉及真实账号。
 
 说明：IndexedDB/localStorage 的集成测试使用绑定到**Profile Runtime 同一个 `WKWebsiteDataStore`** 的 WKWebView；Runtime 标签使用同一 Store 的身份由 `testNormalTabsShareOneStorePerProfileAndDifferAcrossProfiles` 单独断言。这样避免单元测试宿主对多 WebView 的 IndexedDB 异步回调产生的偶发挂起，同时仍直接验证 WebKit 数据空间隔离。真机上的实际网页登录仍以第 10 节为准。
@@ -287,7 +316,8 @@ xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -configuration Release
 | A12 | 删除账户数据空间 | PASS（注入删除）/ 真机删除 UNVERIFIED | 删除成功、失败保留元数据、重试、UI 成功/失败 |
 | A13 | 性能/无明显泄漏 | 部分验证 | 懒加载、单 Store、停止后台轮询、取消订阅；未做真机 Instruments 长跑，UNVERIFIED |
 | A14 | 深浅主题/布局 | PASS | 浅色主页/工具栏/选择器截图 + 深色选择器截图，深色 UI 用例通过 |
-| A15 | 原有功能回归 | PASS | 304 单元测试 + 22 UI 测试（2 跳过） |
+| A15 | 原有功能回归 | PASS | 308 单元测试 + 24 UI 测试（2 跳过，0 失败） |
+| A16 | 多账户付费解锁 | PASS（本地/UI）/ 购买沙盒 UNVERIFIED | StoreKit 商品与 175 地区价格已配置；付费墙、恢复购买入口、权益缓存与 Debug 解锁测试通过；真实购买/退款需在 TestFlight 沙盒确认 |
 
 ## 12. 已知问题与限制
 
@@ -307,12 +337,15 @@ xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -configuration Release
 - `CloudFloat/Browser/BrowserProfile.swift`
 - `CloudFloat/Browser/BrowserProfileStore.swift`
 - `CloudFloat/Browser/BrowserProfileManager.swift`
+- `CloudFloat/Browser/ProfileUnlockStore.swift`
 - `CloudFloat/UI/BrowserProfilePickerView.swift`
+- `CloudFloat/UI/BrowserProfileUnlockView.swift`
 - `CloudFloat/TestPages/profile-storage-probe.html`
 - `CloudFloat/Tests/BrowserProfileTests.swift`
 - `CloudFloat/Tests/BrowserProfileIsolationTests.swift`
 - `CloudFloat/Tests/BrowserProfileMigrationTests.swift`
 - `CloudFloat/Tests/BrowserProfileTabTests.swift`
+- `CloudFloat/Tests/ProfileUnlockStoreTests.swift`
 - `CloudFloat/UITests/BrowserProfileUITests.swift`
 - `docs/browser-profiles.md`
 - `docs/evidence/browser-profiles/*.png`
@@ -323,9 +356,10 @@ xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -configuration Release
 - `CloudFloat/Browser/BrowserTabManager.swift`（per-profile Store、popup 继承、`releaseSessions`）
 - `CloudFloat/Browser/RecentlyClosedStore.swift`（可注入 Key）
 - `CloudFloat/Browser/BrowserLibraryStore.swift`（删除账户时取消待写入历史）
-- `CloudFloat/App/AppCoordinator.swift`（ProfileManager、多 Runtime 事件/媒体/PiP/清理/设置同步）
-- `CloudFloat/UI/BrowserView.swift`（allSessions、工具栏入口、profile sheet）
+- `CloudFloat/App/AppCoordinator.swift`（ProfileManager、多 Runtime 事件/媒体/PiP/清理/设置同步、ProfileUnlockStore）
+- `CloudFloat/UI/BrowserView.swift`（allSessions、账户入口移入「更多」菜单、profile sheet）
 - `CloudFloat/UI/BrowserStartPageView.swift`（主页入口）
 - `CloudFloat/UI/SettingsView.swift`（账户入口、按账户清理文案）
-- `README.md`（功能说明与文档链接）
+- `project.yml`（1.3.0 / build 27）
+- `README.md`（功能说明与付费解锁状态）
 - `Ariuno.xcodeproj/project.pbxproj`（XcodeGen 重新生成，纳入新文件/测试页）
