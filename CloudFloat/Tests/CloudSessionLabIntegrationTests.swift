@@ -121,6 +121,54 @@ final class CloudSessionLabIntegrationTests: XCTestCase {
         XCTAssertNotEqual(reported, "spoofed")
     }
 
+    func testTakeSnapshotFollowsLiveCanvasProgress() async throws {
+        let harness = try await makeHarness()
+        self.harness = harness
+
+        let loaded = expectation(description: "animated canvas page loaded")
+        loaded.assertForOverFulfill = false
+        harness.runtimeMonitor.onEvent = { event in
+            if case .snapshot(let snapshot) = event,
+               snapshot.isTopFrame,
+               snapshot.heartbeatCount >= 1 {
+                loaded.fulfill()
+            }
+        }
+        harness.webView.load(
+            URLRequest(url: harness.baseURL.appendingPathComponent("cloud-session-lab.html")
+                .appending(queryItems: [
+                    URLQueryItem(name: "queue", value: "60")
+                ]))
+        )
+        await fulfillment(of: [loaded], timeout: 25)
+        try await waitUntilAsync(timeout: 10) {
+            let value = try? await self.evaluate(
+                "window.cloudSessionLab ? window.cloudSessionLab.snapshot().frames : 0",
+                in: harness.webView
+            )
+            return (value as? NSNumber)?.intValue ?? 0 >= 5
+        }
+
+        let session = WebPagePictureInPictureSession(
+            tabID: UUID(),
+            webView: harness.webView,
+            runtimeMonitor: harness.runtimeMonitor,
+            platformSupportsPiP: { false }
+        )
+        let first = try await session.performSnapshot(timeout: 5)
+        try await Task.sleep(nanoseconds: 700_000_000)
+        let second = try await session.performSnapshot(timeout: 5)
+
+        let firstPNG = try XCTUnwrap(first.pngData())
+        let secondPNG = try XCTUnwrap(second.pngData())
+        XCTAssertNotEqual(
+            firstPNG,
+            secondPNG,
+            "takeSnapshot returned an unchanged frame while the animated page kept painting"
+        )
+        XCTAssertEqual(ObjectIdentifier(harness.webView), harness.webViewIdentity)
+    }
+
     // MARK: - Harness
 
     private struct CloudLabHarness {

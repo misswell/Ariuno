@@ -232,6 +232,13 @@ final class AppSettings: ObservableObject {
         self.allowLocalTestPages =
             defaults.object(forKey: Key.allowLocalTestPages) as? Bool
             ?? FeatureFlags.localTestServerEnabled
+        #if DEBUG
+        // Real-device UI acceptance needs a deterministic way to open the local lab without
+        // requiring the tester to find and flip a debug setting first.
+        if ProcessInfo.processInfo.arguments.contains("-CFAllowLocalTestPages") {
+            self.allowLocalTestPages = true
+        }
+        #endif
         self.hasCompletedFirstRun =
             defaults.object(forKey: Key.hasCompletedFirstRun) as? Bool ?? false
         self.searchEngine = SearchEngine(

@@ -157,6 +157,7 @@ final class DesktopModeUITests: XCTestCase {
         if desktopToggle.exists { return }
         let more = app.buttons["更多操作"]
         XCTAssertTrue(more.waitForExistence(timeout: 10), "更多按钮不存在")
+        sleep(1)
         more.tap()
         // The SwiftUI menu animates in; tapping its last row too early is unreliable.
         sleep(1)

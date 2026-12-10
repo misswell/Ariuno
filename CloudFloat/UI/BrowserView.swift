@@ -9,6 +9,8 @@ struct BrowserView: View {
     @State private var toolbarVisible = true
     @State private var autoHideWorkItem: DispatchWorkItem?
     @State private var activeSheet: GameSheet?
+    @State private var showMoreMenu = false
+    @State private var moreMenuContentHeight: CGFloat = 561
     @State private var showExitConfirmation = false
     @State private var activeAlert: GameAlert?
     @State private var addressText = ""
@@ -52,7 +54,14 @@ struct BrowserView: View {
                                     .accessibilityHidden(true)
                             }
                         }
+                        .accessibilityHidden(showMoreMenu)
                     chromeBar
+                        .accessibilityHidden(showMoreMenu)
+                    if showMoreMenu {
+                        moreMenuOverlay
+                            .transition(.opacity)
+                            .zIndex(20)
+                    }
                 }
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
                 .transition(.opacity)
@@ -184,6 +193,7 @@ struct BrowserView: View {
         }
         .onChange(of: isBallMode) { _, ballMode in
             if !ballMode { contentScrolledUnderStatusBar = false }
+            if ballMode { showMoreMenu = false }
         }
 
         .onChange(of: addressFieldFocused) { _, focused in
@@ -233,6 +243,19 @@ struct BrowserView: View {
                 PiPCapabilityView()
             case .status:
                 PiPStatusSheet()
+            case .pipMenu:
+                NavigationStack {
+                    PiPMenuDetailView(
+                        onOpenSheet: { sheet in
+                            activeSheet = sheet
+                        },
+                        dismissSheet: {
+                            activeSheet = nil
+                        }
+                    )
+                }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
             case .tabs:
                 TabsView()
             case .bookmarks:
@@ -243,6 +266,11 @@ struct BrowserView: View {
                 DownloadsView()
             case .profiles:
                 BrowserProfilePickerView()
+            case .share:
+                if let url = shareablePageURL {
+                    ShareSheet(items: [url])
+                        .ignoresSafeArea()
+                }
             }
         }
     }
@@ -444,107 +472,8 @@ struct BrowserView: View {
     }
 
     private var compactMoreButton: some View {
-        Menu {
-            Toggle(
-                isOn: Binding(
-                    get: { coordinator.settings.requestDesktopSite },
-                    set: { coordinator.settings.requestDesktopSite = $0 }
-                )
-            ) {
-                Label("桌面版网站", systemImage: "desktopcomputer")
-            }
-            Divider()
-            Button {
-                collapseToolbarToBall()
-            } label: {
-                Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right")
-            }
-            Menu {
-                if coordinator.isAnyPiPActive {
-                    Button {
-                        coordinator.exitActivePictureInPicture()
-                    } label: {
-                        Label("退出画中画", systemImage: "pip.exit")
-                    }
-                } else {
-                    Button {
-                        Task { @MainActor in
-                            _ = await coordinator.requestPictureInPicture()
-                        }
-                    } label: {
-                        Label("进入画中画", systemImage: "pip.enter")
-                    }
-                    .disabled(coordinator.browser.isShowingBlankPage)
-                }
-                Button {
-                    activeSheet = .status
-                } label: {
-                    Label("画中画状态", systemImage: "waveform.path.ecg")
-                }
-            } label: {
-                Label("画中画", systemImage: "pip")
-            }
-            Button {
-                guard let url = coordinator.browser.currentURL,
-                      url.absoluteString != "about:blank" else { return }
-                coordinator.bookmarks.add(
-                    title: coordinator.browser.pageTitle,
-                    url: url
-                )
-                coordinator.showToast("已添加书签", .info)
-            } label: {
-                Label("添加书签", systemImage: "bookmark")
-            }
-            .disabled(coordinator.browser.isShowingBlankPage)
-            if let url = coordinator.browser.currentURL,
-               url.absoluteString != "about:blank" {
-                ShareLink(item: url) {
-                    Label("分享当前网页", systemImage: "square.and.arrow.up")
-                }
-            }
-            Divider()
-            if coordinator.browser.canGoForward {
-                Button {
-                    coordinator.browser.goForward()
-                } label: {
-                    Label("前进", systemImage: "chevron.right")
-                }
-            }
-            Divider()
-            Button {
-                activeSheet = .bookmarks
-            } label: {
-                Label("书签", systemImage: "book")
-            }
-            Button {
-                activeSheet = .history
-            } label: {
-                Label("历史记录", systemImage: "clock")
-            }
-            Button {
-                activeSheet = .downloads
-            } label: {
-                Label("下载", systemImage: "arrow.down.circle")
-            }
-            Divider()
-            Button {
-                coordinator.openHome()
-            } label: {
-                Label("主页", systemImage: "house")
-            }
-            Button {
-                activeSheet = .profiles
-            } label: {
-                Label(
-                    "浏览器账户",
-                    systemImage: coordinator.profileUnlock.isUnlocked ? "person.2" : "lock"
-                )
-            }
-            Button(role: .destructive) {
-                showExitConfirmation = true
-            } label: {
-                Label("退出会话", systemImage: "xmark.circle")
-            }
+        Button {
+            openMoreMenu()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: barIconSize, weight: .semibold))
@@ -552,7 +481,217 @@ struct BrowserView: View {
                 .liquidGlass(cornerRadius: compactChrome ? 12 : 14, tint: .black.opacity(0.44), interactive: true)
                 .shadow(color: .black.opacity(0.18), radius: 9, y: 3)
         }
+        .buttonStyle(.plain)
+        .contentShape(Rectangle())
         .accessibilityLabel("更多操作")
+    }
+
+    private var shareablePageURL: URL? {
+        currentPageURL
+    }
+
+    private var currentPageURL: URL? {
+        guard let url = coordinator.browser.currentURL,
+              url.absoluteString != "about:blank" else {
+            return nil
+        }
+        return url
+    }
+
+    // MARK: - More menu
+
+    private var moreMenuOverlay: some View {
+        GeometryReader { proxy in
+            let bottomGap = bottomChromeHeight + 20
+            ZStack(alignment: .bottomTrailing) {
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        closeMoreMenu()
+                    }
+                    .accessibilityHidden(true)
+
+                moreMenuPanel(
+                    width: min(340, proxy.size.width - 24),
+                    maxHeight: max(320, proxy.size.height - bottomGap - 24)
+                )
+                .padding(.trailing, 12)
+                .padding(.bottom, bottomGap)
+            }
+        }
+        .accessibilityAction(.escape) {
+            closeMoreMenu()
+        }
+    }
+
+    private func moreMenuPanel(width: CGFloat, maxHeight: CGFloat) -> some View {
+        ScrollView(showsIndicators: false) {
+            moreMenuContent
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(
+                            key: MoreMenuContentHeightKey.self,
+                            value: proxy.size.height
+                        )
+                    }
+                }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
+        .frame(height: min(max(maxHeight - 10, 200), moreMenuContentHeight))
+        .padding(.vertical, 5)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(.regularMaterial)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.8)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .shadow(color: .black.opacity(0.28), radius: 24, y: 10)
+        .environment(\.colorScheme, .dark)
+        .accessibilityIdentifier("more-menu")
+        .onPreferenceChange(MoreMenuContentHeightKey.self) { height in
+            guard height > 0, abs(height - moreMenuContentHeight) > 0.5 else { return }
+            moreMenuContentHeight = height
+        }
+    }
+
+    private var moreMenuContent: some View {
+        VStack(spacing: 0) {
+            Toggle(
+                isOn: Binding(
+                    get: { coordinator.settings.requestDesktopSite },
+                    set: { coordinator.settings.requestDesktopSite = $0 }
+                )
+            ) {
+                Label("桌面版网站", systemImage: "desktopcomputer")
+                    .font(.system(size: 15.5, weight: .medium))
+            }
+            .toggleStyle(.switch)
+            .tint(.green)
+            .padding(.horizontal, 14)
+            .frame(height: 44)
+            .accessibilityIdentifier("more-desktop-site")
+
+            menuDivider
+
+            moreMenuButton("全屏", systemImage: "arrow.up.left.and.arrow.down.right") {
+                closeMoreMenu { collapseToolbarToBall() }
+            }
+            moreMenuButton("画中画", systemImage: "pip") {
+                closeMoreMenu { activeSheet = .pipMenu }
+            }
+            moreMenuButton("添加书签", systemImage: "bookmark", isEnabled: currentPageURL != nil) {
+                addCurrentPageBookmark()
+            }
+            moreMenuButton("分享当前网页", systemImage: "square.and.arrow.up", isEnabled: currentPageURL != nil) {
+                closeMoreMenu { activeSheet = .share }
+            }
+
+            menuDivider
+
+            moreMenuButton("前进", systemImage: "chevron.right", isEnabled: coordinator.browser.canGoForward) {
+                closeMoreMenu { coordinator.browser.goForward() }
+            }
+            moreMenuButton("标签页", systemImage: "square.on.square") {
+                closeMoreMenu { activeSheet = .tabs }
+            }
+            moreMenuButton("书签", systemImage: "book") {
+                closeMoreMenu { activeSheet = .bookmarks }
+            }
+            moreMenuButton("历史记录", systemImage: "clock") {
+                closeMoreMenu { activeSheet = .history }
+            }
+            moreMenuButton("下载", systemImage: "arrow.down.circle") {
+                closeMoreMenu { activeSheet = .downloads }
+            }
+            moreMenuButton("主页", systemImage: "house") {
+                closeMoreMenu { coordinator.openHome() }
+            }
+
+            menuDivider
+
+            moreMenuButton(
+                "浏览器账户",
+                systemImage: coordinator.profileUnlock.isUnlocked ? "person.2" : "lock"
+            ) {
+                closeMoreMenu { activeSheet = .profiles }
+            }
+            moreMenuButton("退出会话", systemImage: "xmark.circle", isDestructive: true) {
+                closeMoreMenu { showExitConfirmation = true }
+            }
+        }
+    }
+
+    private func moreMenuButton(
+        _ title: String,
+        systemImage: String,
+        isEnabled: Bool = true,
+        isDestructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(width: 22, alignment: .center)
+                Text(title)
+                    .font(.system(size: 16, weight: .regular))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(isDestructive ? Color.red : Color.primary)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.35)
+    }
+
+    private var menuDivider: some View {
+        Divider()
+            .overlay(Color.white.opacity(0.14))
+            .padding(.leading, 50)
+            .padding(.vertical, 4)
+    }
+
+    private func openMoreMenu() {
+        addressFieldFocused = false
+        isEditingAddress = false
+        autoHideWorkItem?.cancel()
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+            showMoreMenu = true
+        }
+    }
+
+    private func closeMoreMenu(then action: (() -> Void)? = nil) {
+        guard showMoreMenu else {
+            action?()
+            return
+        }
+        autoHideWorkItem?.cancel()
+        withAnimation(.easeOut(duration: 0.16)) {
+            showMoreMenu = false
+        }
+        if let action {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: action)
+        } else {
+            scheduleAutoHide()
+        }
+    }
+
+    private func addCurrentPageBookmark() {
+        guard let url = currentPageURL else { return }
+        coordinator.bookmarks.add(
+            title: coordinator.browser.pageTitle,
+            url: url
+        )
+        coordinator.showToast("已添加书签", .info)
+        closeMoreMenu()
     }
 
     private var addressSuggestions: [AddressSuggestion] {
@@ -786,6 +925,7 @@ struct BrowserView: View {
         addressFieldFocused = false
         isEditingAddress = false
         autoHideWorkItem?.cancel()
+        showMoreMenu = false
         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
             isBallMode = true
         }
@@ -860,7 +1000,69 @@ struct BrowserView: View {
     }
 }
 
+private struct PiPMenuDetailView: View {
+    @EnvironmentObject private var coordinator: AppCoordinator
+
+    let onOpenSheet: (GameSheet) -> Void
+    let dismissSheet: () -> Void
+
+    var body: some View {
+        List {
+            Section("模式") {
+                Picker(
+                    "画中画模式",
+                    selection: Binding(
+                        get: { coordinator.pipMode },
+                        set: { coordinator.pipMode = $0 }
+                    )
+                ) {
+                    ForEach(PiPMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("more-pip-mode")
+            }
+
+            Section {
+                Button {
+                    dismissSheet()
+                    Task { @MainActor in
+                        _ = await coordinator.requestPictureInPicture()
+                    }
+                } label: {
+                    Label("进入画中画", systemImage: "pip.enter")
+                }
+                .disabled(
+                    coordinator.isAnyPiPActive
+                        || coordinator.browser.isShowingBlankPage
+                )
+
+                Button {
+                    coordinator.exitActivePictureInPicture()
+                    dismissSheet()
+                } label: {
+                    Label("退出画中画", systemImage: "pip.exit")
+                }
+                .disabled(!coordinator.isAnyPiPActive)
+
+                Button {
+                    dismissSheet()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        onOpenSheet(.status)
+                    }
+                } label: {
+                    Label("画中画状态", systemImage: "waveform.path.ecg")
+                }
+            }
+        }
+        .navigationTitle("画中画")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
 private enum GameSheet: Identifiable {
+    case pipMenu
     case diagnostics
     case capability
     case status
@@ -869,9 +1071,11 @@ private enum GameSheet: Identifiable {
     case history
     case downloads
     case profiles
+    case share
 
     var id: String {
         switch self {
+        case .pipMenu: return "pipMenu"
         case .diagnostics: return "diagnostics"
         case .capability: return "capability"
         case .status: return "status"
@@ -880,6 +1084,7 @@ private enum GameSheet: Identifiable {
         case .history: return "history"
         case .downloads: return "downloads"
         case .profiles: return "profiles"
+        case .share: return "share"
         }
     }
 }
@@ -932,5 +1137,13 @@ private struct GameBanner: View {
         .padding(12)
         .liquidGlass(cornerRadius: 16, tint: .orange.opacity(0.05))
         .padding(.horizontal, 12)
+    }
+}
+
+private struct MoreMenuContentHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

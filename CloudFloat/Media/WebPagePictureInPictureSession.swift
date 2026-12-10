@@ -125,7 +125,9 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
     private var pictureInPictureController: AVPictureInPictureController?
     private var pipeline: WebPiPFramePipeline?
     private var displayLayerHost: UIView?
-    private var snapshotTimer: Timer?
+    private var snapshotTimer: DispatchSourceTimer?
+    private var snapshotTimerInterval: TimeInterval = 0
+    private var backgroundActivity: UIBackgroundTaskIdentifier = .invalid
     private var watchdogTimer: Timer?
     private var snapshotInFlight = false
     private var snapshotStartedAt: Date?
@@ -302,8 +304,12 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
         guard isPagePiPActive || state == .starting || state == .stopping else { return }
         if background {
             metrics.beginBackground(at: now())
+            if isPagePiPActive {
+                beginBackgroundActivity()
+            }
         } else {
             metrics.endBackground(at: now())
+            endBackgroundActivity()
         }
         if !background, isPagePiPActive {
             // Returning to the foreground must refresh the first visible frame without
@@ -408,6 +414,7 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
         if metrics.backgroundStartedAt != nil {
             metrics.endBackground(at: now())
         }
+        endBackgroundActivity()
         stopTimers()
         runtimeMonitor.removeObserver(runtimeObserverID)
         runtimeObserverID = nil
@@ -486,25 +493,58 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
     }
 
     private func installSnapshotTimer(interval: TimeInterval) {
-        snapshotTimer?.invalidate()
-        let timer = Timer(timeInterval: interval, repeats: true) {
-            [weak self] _ in
+        snapshotTimer?.cancel()
+        // A main-run-loop Timer stops firing once UIKit suspends the app. A dispatch timer on
+        // a dedicated queue is used so snapshot capture does not depend on the main run loop
+        // being scheduled. This does not grant background execution by itself; while PiP is
+        // active the session additionally requests the normal finite UIBackgroundTask window.
+        let timer = DispatchSource.makeTimerSource(
+            queue: DispatchQueue(label: "com.misswell.Ariuno.webpip.snapshot", qos: .userInitiated)
+        )
+        timer.schedule(
+            deadline: .now() + interval,
+            repeating: interval,
+            leeway: .milliseconds(40)
+        )
+        timer.setEventHandler { [weak self] in
             Task { @MainActor in
                 self?.captureFrame()
             }
         }
-        timer.tolerance = 0.04
-        RunLoop.main.add(timer, forMode: .common)
+        timer.resume()
         snapshotTimer = timer
+        snapshotTimerInterval = interval
     }
 
     private func stopTimers() {
-        snapshotTimer?.invalidate()
+        snapshotTimer?.cancel()
         snapshotTimer = nil
+        snapshotTimerInterval = 0
         watchdogTimer?.invalidate()
         watchdogTimer = nil
         snapshotInFlight = false
         snapshotStartedAt = nil
+    }
+
+    /// Requests the standard, system-granted background execution window while PiP is
+    /// visible. It is renewed on foreground return and on expiry; it never manufactures a
+    /// second web view or plays audio. If iOS does not grant or renew it, snapshots stop and
+    /// the freshness watchdog reports the truth instead of pretending the page is alive.
+    private func beginBackgroundActivity() {
+        guard backgroundActivity == .invalid else { return }
+        backgroundActivity = UIApplication.shared.beginBackgroundTask(
+            withName: "WebPiPSnapshotCapture"
+        ) { [weak self] in
+            Task { @MainActor in
+                self?.endBackgroundActivity()
+            }
+        }
+    }
+
+    private func endBackgroundActivity() {
+        guard backgroundActivity != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundActivity)
+        backgroundActivity = .invalid
     }
 
     /// Reserves the in-flight flag synchronously before starting the async snapshot. Without
@@ -532,8 +572,16 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
     /// callback that never arrives.
     func performSnapshot(timeout: TimeInterval? = nil) async throws -> UIImage {
         let configuration = WKSnapshotConfiguration()
-        configuration.rect = webView.bounds
+        // `takeSnapshot` expects the rect in the web view's own coordinate space. The web
+        // view bounds are the visible viewport; scrollView.bounds.origin is the content
+        // offset and would capture the wrong region on a scrolled page.
+        configuration.rect = CGRect(origin: .zero, size: webView.bounds.size)
         configuration.snapshotWidth = NSNumber(value: frameSize.width)
+        // In the foreground this waits for the latest WebKit paint, avoiding a cached render
+        // for a continuously repainting canvas or game. Once the app is backgrounded there is
+        // no guaranteed next screen update to wait for, so capture the current committed
+        // surface instead of letting the snapshot stall behind an update that never arrives.
+        configuration.afterScreenUpdates = !isAppInBackground
         return try await withCheckedThrowingContinuation { continuation in
             let gate = SnapshotResultGate()
             let completion: @Sendable (UIImage?, Error?) -> Void = { image, error in
@@ -567,12 +615,9 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
     private func captureFrame() {
         guard isPagePiPActive, !snapshotInFlight else { return }
         guard let pipeline else { return }
-        guard pipeline.shouldAttemptEnqueue else {
-            metrics.framesDroppedForBackpressure += 1
-            updateMetrics()
-            return
-        }
         // Reserve synchronously so a second timer tick cannot slip in before the task starts.
+        // Do not skip capture when the renderer is briefly not ready: the pipeline keeps only
+        // the newest pending frame, so skipping here would freeze PiP on an older image.
         snapshotInFlight = true
         snapshotStartedAt = now()
         Task { @MainActor [weak self] in
@@ -631,8 +676,8 @@ final class WebPagePictureInPictureSession: NSObject, ObservableObject {
         } else {
             desired = snapshotIntervalRange.upperBound
         }
-        guard let timer = snapshotTimer,
-              abs(timer.timeInterval - desired) > 0.03 else { return }
+        guard snapshotTimer != nil,
+              abs(snapshotTimerInterval - desired) > 0.03 else { return }
         installSnapshotTimer(interval: desired)
     }
 
@@ -809,6 +854,9 @@ extension WebPagePictureInPictureSession: AVPictureInPictureControllerDelegate {
             else { return }
             self.isPictureInPictureActive = true
             self.isPagePiPActive = true
+            // AVKit may pause the display layer's timebase when the system window appears.
+            // Restore the host-clock timebase so subsequent samples keep advancing.
+            self.pipeline?.synchronizeTimebase(reanchor: true)
             guard self.state == .starting else { return }
             self.state = .active
             self.onStateChanged?(.active)

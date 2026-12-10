@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Real UI-level checks for the browser chrome. These complement the unit/integration
@@ -364,6 +365,144 @@ final class BrowserUITests: XCTestCase {
         XCTAssertTrue(exitFullscreen.waitForExistence(timeout: 5), "点击悬浮球应先打开全屏菜单")
         exitFullscreen.tap()
         XCTAssertTrue(addressButton.waitForExistence(timeout: 5), "从菜单选择退出全屏后应恢复控制栏")
+    }
+
+    func testMoreMenuRestoresAllEntriesAndFitsWithoutScrolling() {
+        app.launch()
+        let start = app.buttons["开始浏览"]
+        XCTAssertTrue(start.waitForExistence(timeout: 15))
+        start.tap()
+
+        let more = app.buttons["更多操作"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15))
+        more.tap()
+
+        let rows = [
+            "全屏",
+            "画中画",
+            "添加书签",
+            "分享当前网页",
+            "前进",
+            "标签页",
+            "书签",
+            "历史记录",
+            "下载",
+            "主页",
+            "浏览器账户",
+            "退出会话"
+        ]
+        for row in rows {
+            XCTAssertTrue(
+                app.buttons[row].waitForExistence(timeout: 5),
+                "更多菜单缺少稳定入口：\(row)"
+            )
+        }
+        XCTAssertTrue(
+            app.switches["桌面版网站"].waitForExistence(timeout: 5),
+            "更多菜单缺少桌面版网站开关"
+        )
+        XCTAssertTrue(
+            app.buttons["主页"].isHittable,
+            "更多菜单应直接提供主页入口"
+        )
+        XCTAssertTrue(
+            app.buttons["退出会话"].isHittable,
+            "更多菜单不应因行数过多而把底部入口挤出可点击区域"
+        )
+
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = "more-menu-stable-layout"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        app.buttons["画中画"].tap()
+        XCTAssertTrue(
+            app.buttons["进入画中画"].waitForExistence(timeout: 5),
+            "新的更多面板应提供稳定的画中画子页"
+        )
+        XCTAssertTrue(
+            app.buttons["退出画中画"].exists,
+            "画中画子页的三个操作应同时可见"
+        )
+        XCTAssertTrue(
+            app.buttons["画中画状态"].exists,
+            "画中画子页的三个操作应同时可见"
+        )
+    }
+
+    /// Device-only visual proof that the page PiP window is not frozen. The local scheduling
+    /// page repaints a canvas continuously; two background screenshots must differ if the PiP
+    /// window is showing new page content. A PiP window that merely exists but is frozen would
+    /// produce identical images.
+    func testPagePiPContentKeepsUpdatingWhileBackgroundedOnDevice() throws {
+        try XCTSkipIf(
+            ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil,
+            "System PiP is unavailable in the simulator; run on a real iPhone"
+        )
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-CFOpenSchedulingExperiment",
+            "-CFAllowLocalTestPages",
+            "-CFSchedulePolicy", "none",
+            "-CFSchedulePagePiP", "1"
+        ]
+        app.launch()
+
+        let readiness = app.staticTexts["scheduling-readiness"].firstMatch
+        XCTAssertTrue(readiness.waitForExistence(timeout: 45), "实验状态区应出现")
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label == %@", "background-ready"),
+            object: readiness
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [ready], timeout: 45),
+            .completed,
+            "实验应在预热并启动网页 PiP 后进入可后台状态"
+        )
+
+        XCUIDevice.shared.press(.home)
+        sleep(8)
+        let first = XCUIScreen.main.screenshot()
+        sleep(6)
+        let second = XCUIScreen.main.screenshot()
+
+        let firstShot = XCTAttachment(screenshot: first)
+        firstShot.name = "page-pip-background-t1"
+        firstShot.lifetime = .keepAlways
+        add(firstShot)
+        let secondShot = XCTAttachment(screenshot: second)
+        secondShot.name = "page-pip-background-t2"
+        secondShot.lifetime = .keepAlways
+        add(secondShot)
+
+        // Screenshots include the status-bar clock, so compare the PiP region instead of
+        // the whole screen. The test page fills its viewport with a moving canvas.
+        let firstPNG = try XCTUnwrap(UIImage(data: first.pngRepresentation))
+        let secondPNG = try XCTUnwrap(UIImage(data: second.pngRepresentation))
+        let width = min(firstPNG.size.width, secondPNG.size.width)
+        let height = min(firstPNG.size.height, secondPNG.size.height)
+        let region = CGRect(
+            x: width * 0.02,
+            y: height * 0.08,
+            width: width * 0.96,
+            height: height * 0.84
+        )
+        let firstRegion = try XCTUnwrap(croppedPNG(firstPNG, rect: region))
+        let secondRegion = try XCTUnwrap(croppedPNG(secondPNG, rect: region))
+        XCTAssertNotEqual(
+            firstRegion,
+            secondRegion,
+            "后台两次系统截图（去掉状态栏）完全相同，说明网页 PiP 画面未跟随页面更新"
+        )
+        app.activate()
+    }
+
+    private func croppedPNG(_ image: UIImage, rect: CGRect) -> Data? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        return UIGraphicsImageRenderer(size: rect.size, format: format).pngData { _ in
+            image.draw(at: CGPoint(x: -rect.origin.x, y: -rect.origin.y))
+        }
     }
 
     func testFloatingBallResumesIdleTuckAfterOpeningMenu() {

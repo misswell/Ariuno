@@ -15,14 +15,20 @@
 
 ```yaml
 MARKETING_VERSION: "1.3.0"
-CURRENT_PROJECT_VERSION: "28"
+CURRENT_PROJECT_VERSION: "31"
 ```
 
-然后重新生成工程：
+修改 `project.yml` 后同步修改 `Ariuno.xcodeproj/project.pbxproj` 中两处
+`CURRENT_PROJECT_VERSION`。本仓库的共享 scheme 与 workspace 数据不在 `project.yml` 中，
+**不要运行 `xcodegen generate`**，否则会删除：
+
+- `Ariuno.xcodeproj/xcshareddata/xcschemes/Ariuno.xcscheme`
+- `Ariuno.xcodeproj/xcshareddata/xcschemes/AriunoUITests.xcscheme`
+- `Ariuno.xcodeproj/project.xcworkspace/contents.xcworkspacedata`
 
 ```bash
 cd /Users/guofeng/Code/solo/CloudFloat
-xcodegen generate
+rg -n "CURRENT_PROJECT_VERSION" project.yml Ariuno.xcodeproj/project.pbxproj
 ```
 
 ### 2. 归档 Release
@@ -33,8 +39,7 @@ xcodegen generate
 ```bash
 TEAM_ID="<第 0 节的 Team ID>"
 VERSION=1.3.0
-BUILD=28
-rm -rf /tmp/AriunoArchive
+BUILD=30
 mkdir -p /tmp/AriunoArchive
 
 xcodebuild -project Ariuno.xcodeproj \
@@ -116,7 +121,7 @@ git push origin main
 
 - `build/` 归档可能被工作区清理，使用 `/tmp/AriunoArchive`。
 - 只传归档不传 `ExportOptions-appstore.plist` 会卡在签名/版本分析。
-- 每次上传必须使用新的 build number（当前 build 28）。
+- 每次上传必须使用新的 build number（当前 build 31）。
 - 上传前确认归档内 `CFBundleShortVersionString`、`CFBundleVersion` 和
   `ITSAppUsesNonExemptEncryption=false`。
 - 上传成功后不要立即结束：必须执行第 4 节的 `add-groups` 授权并核对
@@ -135,8 +140,8 @@ git push origin main
 | App Store 版本 | 线上：**iOS `1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`）；下一版本 **`1.3.0 (27)` 已提交审核，状态 `WAITING_FOR_REVIEW`**，version ID `01a90a1d-a0d1-422f-872a-7115e5675540` |
 | 下一版本源码 | `1.3.0 (27)`：多账户入口移入「更多」菜单；多账户改为 StoreKit 一次性解锁。build 27 已上传 TestFlight，App 版本与 IAP 已于 2026-12-07 一起提交审核（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`） |
 | 多账户 IAP | IAP ID `6843209129`，Product ID `com.misswell.Ariuno.profiles.unlock`，非消耗型，状态 **`WAITING_FOR_REVIEW`**；美国 **US$0.99**、中国大陆 **¥6.00**，175 地区；中英文本地化、审核截图、价格计划、审核备注已填；IAP 版本 `d9d99493-4843-4a49-8b59-863e65ee208d` 已加入同一审核提交 |
-| TestFlight 构建 | build `1`–`27` 均已上传并处理完成；**build 28**（`1.3.0`）于 2026-12-10 上传，状态 `VALID`（`usesNonExemptEncryption=false`），构建 ID `ef676704-3e99-4701-a7b4-f7b8a5c4a6b7` |
-| TestFlight 内部组 | 已创建「内部测试」（group ID `7b5d82a6-8d28-4a24-9779-f83e999b29f0`，`hasAccessToAllBuilds=false`）；`misswell@foxmail.com` 已加入；**build 28 已显式授权，组内 build 列表可见** |
+| TestFlight 构建 | build `1`–`31` 均已上传并处理完成；**build 31**（`1.3.0`）状态 `VALID`，加密声明 `false`，build ID `f68fd58f-81a6-4bb6-b0d4-31310ef6d34f` |
+| TestFlight 内部组 | 已创建「内部测试」（group ID `7b5d82a6-8d28-4a24-9779-f83e999b29f0`，`hasAccessToAllBuilds=false`）；`misswell@foxmail.com` 已加入；build 28/29/30/31 已显式授权，组内列表已核验包含 build 31 |
 | App Store 元数据 | 已填：副标题、描述、关键词、支持/营销/隐私 URL；分类 工具 + 效率；免费；175 个地区（含中国大陆，CHN 状态 AVAILABLE）；内容权利声明；审核联系人/备注；`1.3.0` 描述、关键词、推广文本与“本次更新”已改为一次性多账户解锁说明 |
 | App Store 截图 | 已上传 3 张 iPhone 6.5" + 1 张 iPad 13" 截图 |
 | 年龄分级 | 已声明“无限制网页访问”；最终分级以 App Store Connect 计算为准 |
@@ -152,18 +157,21 @@ git push origin main
 这次 1.3.0 新增一次性非消耗型内购，默认账户仍免费。商品已经在 App Store Connect 创建，
 并已于 **2026-12-07 随 1.3.0 (27) 一起提交审核**；App 与 IAP 当前均为 `WAITING_FOR_REVIEW`。
 
-## 0.2 Web PiP Engine（build 28）
+## 0.2 Web PiP Engine（build 28–30）
 
-`1.3.0 (28)` 是独立的 TestFlight 构建，用于验证整页画中画、三种 PiP 模式与后台调度实验。
+`1.3.0 (28)` 是整页画中画首个 TestFlight 构建；`1.3.0 (29)` 修复网页 PiP 首帧后冻结的问题；
+`1.3.0 (30)` 增加可见视口 rect，避免 WebKit 返回错误区域；
+`1.3.0 (31)` 恢复主机时钟 timebase 持续出帧、后台快照抓取当前已提交画面，并将「更多」菜单改为固定布局 Sheet。
+并固定「更多」菜单行集合。两者都用于验证整页画中画、三种 PiP 模式与后台调度实验。
 它不替代正在审核的 `1.3.0 (27)` App Store 版本，也不代表真机后台挂机已验证。
 
 | 项目 | 状态 |
 |---|---|
-| 版本源 | `1.3.0` / build `28` |
-| 自动化 | Web PiP 专项 57/57 PASS；全量 361 项（5 跳过，16 条已知 Keychain `-34018` 失败记录） |
+| 版本源 | `1.3.0` / build `30` |
+| 自动化 | build 31 聚焦回归 44/44 PASS（管线 14、会话 13、调度 6、集成 3、WebSocket 6、UI 2）；全量 361 项（5 跳过，已知 Keychain `-34018` 失败） |
 | XCUITest | 24 项，2 项设备专用测试跳过，0 失败（模拟器） |
 | 真机验收 | 系统 PiP、后台连续性、`.none` 收益、真实云游戏排队→游戏、内存/CPU 均为 **UNVERIFIED** |
-| TestFlight 上传 | 2026-12-10 完成：`Upload succeeded` / `** EXPORT SUCCEEDED **`；build ID `ef676704-3e99-4701-a7b4-f7b8a5c4a6b7`，`VALID`，加密声明 `false`；已授权内部组并核验可见 |
+| TestFlight 上传 | build 28/29/30/31 均已完成：`VALID`，加密声明 `false`，已授权内部组；build 31 归档、导出、上传与组内可见性均已核验 |
 | 源码提交 | `main` @ `1496935`（Web PiP）与 `8cb0410`（多账户 StoreKit 解锁） |
 
 | 字段 | 值 |

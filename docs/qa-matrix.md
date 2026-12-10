@@ -1,7 +1,7 @@
 # Ariuno 测试矩阵与验收记录
 
 - 版本：0.1.0（Build 1）
-- 最近自动化执行：2026-12-09
+- 最近自动化执行：2026-12-10（Web PiP 聚焦回归）；全量结果仍引用 2026-12-09
 - 环境：Xcode 27.2 / iOS 27.2 SDK / iPhone 17 Pro 模拟器（iOS 26.3.1）
 - 状态图例：
   - ✅ **PASS**：当前环境已自动化验证
@@ -67,12 +67,12 @@ Executed 361 tests, with 5 skipped and 16 failures (10 unexpected)
 | TabThumbnailCacheTests | 4 | Caches PNG、过期、删除/清空、不写 UserDefaults |
 | BrowserContainerTests | 2 | WebView 容器切换不重建/不重载、10 标签稳定实例 |
 | BrowserPerformanceTests | 3 | 标签创建/切换/关闭耗时、10标签 footprint、历史写入 |
-| WebPiPFramePipelineTests | 8 | 帧尺寸/上限、BGRA 采样、背压与新鲜度、像素签名、原地恢复、停止后恢复无效、恢复期单帧放行 |
+| WebPiPFramePipelineTests | 15 | 帧尺寸/上限、BGRA 采样、逐样本立即显示、无自定义时间基、主机时钟 PTS、连续换帧、显示层像素变化、最新帧背压与新鲜度、像素签名、原地恢复、停止后恢复无效、恢复期单帧放行 |
 | WebPageRuntimeMonitorTests | 8 | 全 frame 心跳、聚合、脱敏/上限、真实心跳间隔、reset、探针不伪造可见性 |
-| WebPagePictureInPictureSessionTests | 12 | 平台/窗口/页面门控、资源释放、进程终止、后台计时、零视口、导航不重建 WebView、停止时结算后台计时、启动竞态取消 |
+| WebPagePictureInPictureSessionTests | 13 | 平台/窗口/页面门控、资源释放、进程终止、后台计时、零视口、导航不重建 WebView、停止时结算后台计时、启动竞态取消、快照请求 `afterScreenUpdates` |
 | InactiveSchedulingPolicyTests | 6 | 启动参数、策略映射、新配置生效 |
 | SchedulingExperimentTests | 7 | 后台结论判定、样本过短、帧增量、PiP 摘要、导出无占位 |
-| CloudSessionLabIntegrationTests | 2 | 真实 WKWebView：心跳、WS tick/ack、Canvas 帧、排队→游戏、同一 WebView、不伪造可见性 |
+| CloudSessionLabIntegrationTests | 3 | 真实 WKWebView：心跳、WS tick/ack、Canvas 帧、排队→游戏、同一 WebView、不伪造可见性、`takeSnapshot` 跟随动画 Canvas |
 | WebSocketRuntimeTests | 6 | RFC 6455 握手/版本/掩码/计数/ping-pong |
 | AriunoUITests（XCUITest） | 见下方最新执行记录 | 起始页入口、新标签、标签面板、地址栏导航、重启恢复、控制栏/悬浮球、多账户、桌面版、记住密码；设备专用本地视频 PiP 在模拟器跳过 |
 | **合计** | **361（含 5 skipped，11 个 Keychain 测试失败）** | |
@@ -85,6 +85,41 @@ Executed 361 tests, with 5 skipped and 16 failures (10 unexpected)
 - 设备专用 `AppReviewDemoUITests` 与本地视频 PiP 用例在模拟器跳过；真机 UI 结果仍为 **UNVERIFIED**。
 
 构建日志与测试日志：`build/test-final.log`、`build/release-final.log`（本地生成，不含凭证）。
+
+### 1.2 2026-12-10 Web PiP 聚焦回归
+
+在 iPhone 17 Pro 模拟器（iOS 26.3.1）执行：
+
+```bash
+xcodebuild test -project Ariuno.xcodeproj -scheme Ariuno \
+  -destination 'platform=iOS Simulator,id=4F2CA7A5-367C-4D1F-B6E1-AC0D8766DC69' \
+  -only-testing:AriunoTests/WebPiPFramePipelineTests \
+  -only-testing:AriunoTests/WebPagePictureInPictureSessionTests \
+  -only-testing:AriunoTests/CloudSessionLabIntegrationTests
+```
+
+结果：**31 项，0 失败**。其中 `WebPiPFramePipelineTests` 15 项、
+`WebPagePictureInPictureSessionTests` 13 项、`CloudSessionLabIntegrationTests` 3 项。
+集成测试使用真实 `WKWebView`，连续 `takeSnapshot` 的 PNG 不同，证明快照跟随动画 Canvas。
+
+「更多」菜单单独执行 `BrowserUITests/testMoreMenuRestoresAllEntriesAndFitsWithoutScrolling`：
+**1 项，0 失败**；截图确认悬浮菜单按内容高度展开（非全屏），桌面版开关与 12 个入口全部可见、无滚动条，底部「退出会话」可点击。
+
+构建 31 已归档并上传 TestFlight：`1.3.0 (31)`，状态 `VALID`，加密声明 `false`，
+已授权内部组。真机系统 PiP、后台连续性与云游戏排队→游戏仍未验证。
+
+同一环境另跑会话与账户隔离回归：
+
+```bash
+xcodebuild test -project Ariuno.xcodeproj -scheme Ariuno \
+  -destination 'platform=iOS Simulator,id=4F2CA7A5-367C-4D1F-B6E1-AC0D8766DC69' \
+  -only-testing:AriunoTests/SessionPersistenceTests \
+  -only-testing:AriunoTests/BrowserContainerTests \
+  -only-testing:AriunoTests/BrowserProfileIsolationTests
+```
+
+结果：**13 项，0 失败**，覆盖 SwiftUI host 重建后同一 WebView/JS 状态、
+容器切换不重建/不重载、账户数据空间隔离与 Cookie/localStorage 保持。
 
 ## 2. T01–T12 验收矩阵
 

@@ -234,9 +234,9 @@ UIImage ──► WebPiPFrameConverter ──► CVPixelBufferPool（BGRA, 固�
 
 - **不重建页面**：`WebPagePictureInPictureSession` 持有原 `BrowserSession.webView`；所有标签的 WebView 在 `BrowserTabHostView` 中始终挂载，只改 `opacity`，所以切换标签/切后台不会把 PiP 来源移出窗口层级。
 - **尺寸上限**：帧尺寸取 WebView 视口并限制最长边 720 px；视口未布局（<32 pt）时回退 390×844，避免 1×1 帧。
-- **时间基**：`CMTimebaseCreateWithSourceClock(CMClockGetHostTimeClock())`，每帧 PTS 为真实捕获时间；不伪造媒体时钟。
-- **背压**：`sampleBufferRenderer.isReadyForMoreMediaData == false` 时直接丢弃新帧并计数；不排队、不阻塞主线程，也不因此节流页面自身。
-- **新鲜度**：1 秒看门狗检查最后一帧年龄（默认 2.5 秒）与截图在途超时（≥3 秒释放占位），过期进入 `stale` 并做限频（5 秒）原地 `recover()`：flush 显示层、重置 timebase，**不替换 display layer**（替换会使 `ContentSource` 失效）。
+- **时间基与快照新鲜度**：显示层安装以主机时钟为源、对齐当前主机时间并以速率 `1.0` 运行的 `controlTimebase`；每帧 PTS 使用 `CMClockGetHostTimeClock()`。系统 PiP 启动后调用 `synchronizeTimebase(reanchor:)` 恢复并重新启动同一时间基，而不是清空它。样本不使用 `DisplayImmediately`，避免与运行中的 timebase 组合。`takeSnapshot` 在前台使用 `afterScreenUpdates = true` 等待最新渲染，后台抓取当前已提交画面；快照 rect 固定为 WebView 自身坐标系的可见视口。
+- **背压**：`sampleBufferRenderer.isReadyForMoreMediaData == false` 时只保留最新待显示帧并计数替换次数；`requestMediaDataWhenReady` 就绪后消费最新帧，不排队历史帧、不阻塞主线程，也不因此节流页面自身。
+- **新鲜度**：1 秒看门狗检查最后一帧年龄（默认 2.5 秒）与截图在途超时（≥3 秒释放占位），过期进入 `stale` 并做限频（5 秒）原地 `recover()`：flush 显示层、清空旧帧证据、重新发起媒体数据请求，**不替换 display layer**（替换会使 `ContentSource` 失效）。
 - **进程终止**：WebContent 终止时结束会话并清空画面证据；不会用旧帧假装存活。
 - **音频**：`pictureInPictureControllerShouldProhibitBackgroundAudioPlayback` 返回 `true`，整页 PiP 不携带音轨，也不借用音频保活。
 - **失败即失败**：`startPictureInPicture` 后只在系统报告真实 active 时进入 `.active`，4 秒超时即抛错；浮窗出现本身不算后台挂机成功。

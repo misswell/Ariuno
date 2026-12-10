@@ -44,7 +44,7 @@ final class WebSocketRuntimeTests: XCTestCase {
         let connection = try await openSocket(port: port)
         defer { connection.close() }
 
-        let handshake = try await connection.readUntil(Data("\r\n\r\n".utf8))
+        let handshake = try await connection.readUntil(Data("\r\n\r\n".utf8), timeout: 3)
         let text = String(decoding: handshake, as: UTF8.self)
         XCTAssertTrue(text.hasPrefix("HTTP/1.1 101"), text)
         XCTAssertTrue(text.contains("Sec-WebSocket-Accept: \(Self.rfcAccept)"), text)
@@ -61,7 +61,7 @@ final class WebSocketRuntimeTests: XCTestCase {
         defer { server.stop() }
         let connection = try await openSocket(port: port)
         defer { connection.close() }
-        _ = try await connection.readUntil(Data("\r\n\r\n".utf8))
+        _ = try await connection.readUntil(Data("\r\n\r\n".utf8), timeout: 3)
 
         try await connection.sendMasked(opcode: 0x1, payload: Data(#"{"type":"ack"}"#.utf8))
         try await waitFor { server.webSocketMetrics().messagesReceived == 1 }
@@ -73,7 +73,7 @@ final class WebSocketRuntimeTests: XCTestCase {
         defer { server.stop() }
         let connection = try await openSocket(port: port)
         defer { connection.close() }
-        _ = try await connection.readUntil(Data("\r\n\r\n".utf8))
+        _ = try await connection.readUntil(Data("\r\n\r\n".utf8), timeout: 3)
 
         try await connection.sendMasked(opcode: 0x9, payload: Data("ping".utf8))
         let pong = try await connection.readFrame(timeout: 3)
@@ -91,7 +91,7 @@ final class WebSocketRuntimeTests: XCTestCase {
         defer { server.stop() }
         let connection = try await openSocket(port: port)
         defer { connection.close() }
-        _ = try await connection.readUntil(Data("\r\n\r\n".utf8))
+        _ = try await connection.readUntil(Data("\r\n\r\n".utf8), timeout: 3)
 
         try await connection.sendRaw(Data([0x81, 0x05]) + Data("hello".utf8))
         let close = try await connection.readFrame(timeout: 3)
@@ -131,7 +131,7 @@ final class WebSocketRuntimeTests: XCTestCase {
         let socket = try await RawSocket.connect(port: port)
         defer { socket.close() }
         try await socket.sendRaw(Data((lines + ["", ""]).joined(separator: "\r\n").utf8))
-        let data = try await socket.readUntil(Data("\r\n\r\n".utf8))
+        let data = try await socket.readUntil(Data("\r\n\r\n".utf8), timeout: 3)
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -213,8 +213,10 @@ private final class RawSocket {
         try await sendRaw(frame)
     }
 
-    func readUntil(_ delimiter: Data) async throws -> Data {
+    func readUntil(_ delimiter: Data, timeout: TimeInterval = 3) async throws -> Data {
+        let deadline = Date().addingTimeInterval(timeout)
         while buffer.range(of: delimiter) == nil {
+            guard Date() < deadline else { throw URLError(.timedOut) }
             let chunk = try await receiveChunk()
             if chunk.isEmpty { throw URLError(.cannotParseResponse) }
             buffer.append(chunk)

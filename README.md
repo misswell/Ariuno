@@ -2,9 +2,9 @@
 
 Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原型，支持多标签、书签、历史、隐私浏览和任意网址访问；云游戏画中画只是内置的可选媒体能力。登录、游玩和云游戏会话都发生在官方网页内；App 默认不接收、不保存账号密码或令牌，可选的本机“记住密码”仅在用户明确开启后把凭据保存在本机 Keychain（不上传、不同步、可随时删除），也不宣称已经实现或验证“后台挂机”。
 
-> **发布状态（2026-12-07）**
+> **发布状态（2026-12-10）**
 > - App Store Connect App 记录：`Airpip`（App ID `6835947153`，Bundle ID `com.misswell.Ariuno`，SKU `ARIUNO-IOS-001`）。
-> - TestFlight：`1.2.0 (26)` 已上线；下一版本 **`1.3.0 (27)` 已上传并处理完成（`VALID`，`usesNonExemptEncryption=false`），且已显式授权「内部测试」组（组内 build 列表可见）**。包含多账户入口移入「更多」菜单与多账户一次性解锁。
+> - TestFlight：`1.2.0 (26)` 已上线；`1.3.0 (28)`、`1.3.0 (29)`、`1.3.0 (30)`、**`1.3.0 (31)`** 均已上传并处理完成（`VALID`），build 31 已授权「内部测试」组；build 31 将整页 PiP 恢复为主机时钟 timebase 持续出帧，后台快照改为抓取当前已提交画面，并把「更多」菜单改为固定布局 Sheet（build ID `f68fd58f-81a6-4bb6-b0d4-31310ef6d34f`）。
 > - App Store：**`1.2.0 (26)` 已通过审核并上线**（`READY_FOR_DISTRIBUTION`，submission `2dc57929-5a3a-4487-8932-2286af9cb855`）；上一个线上版本为 `1.1`。
 > - 下一版本源码 `1.3.0 (27)`：多账户入口移入「更多」菜单；多账户改为 StoreKit 一次性解锁（美国 US$0.99 / 中国大陆 ¥6.00）。**App 版本与 IAP 已于 2026-12-07 一起提交 App Review，状态 `WAITING_FOR_REVIEW`**（submission `5b07e32d-8534-47d7-bbc1-da268fbf5ad4`）。
 > - App Store 版本元数据、分类、年龄分级、免费价格、175 地区供应（含中国大陆）、审核联系人/备注和 3 张 iPhone + 1 张 iPad 截图已填写；`1.2.0` 的描述与“本次更新”已加入多账户和可选本机记住密码说明。
@@ -12,7 +12,7 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 >
 > **当前状态（2026-11-17）**
 > - 源码、工程配置、测试页与开发文档已实现；Debug/Release 构建、Release Archive 与 IPA 导出成功。
-> - 当前自动化测试为 **361 项（5 跳过）**；其中 16 条失败记录来自 11 个 Keychain `-34018` 测试，在干净 `HEAD` 同样复现，与本功能无关。Web PiP 相关 57 项全部通过。旧版“233 项全部通过”为历史基线。
+> - 当前自动化测试为 **361 项（5 跳过）**；其中 11 个 Keychain `-34018` 测试在干净 `HEAD` 同样失败，与本功能无关。build 31 聚焦回归 **44/44 通过**（管线 14、会话 13、调度策略 6、云会话集成 3、WebSocket 6、UI 2）。旧版“233 项全部通过”为历史基线。
 > - XCUITest 现有 24 项：模拟器全量运行 2 项设备专用测试跳过、0 失败（2026-12-09）。真机 UI 仍未验证。
 > - 历史 Release IPA **0.70 MB**（723,820 字节）为重构基线；Web PiP 版本已重新归档/导出，体积与 SHA-256 见 [web-pip-engine.md](docs/web-pip-engine.md)。无第三方依赖、无内嵌浏览器引擎/动态库。
 > - 重构后的 Airpip 已在 iPhone 15 Pro 真机启动并显示起始页（系统画中画显示“支持”）。
@@ -44,7 +44,7 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 - 支持本地多浏览器账户（Profile）：每个账户独立 Cookie、localStorage、IndexedDB、标签页、历史、书签与最近关闭记录；默认账户沿用升级前的 `.default()` 数据空间和旧文件路径，新账户使用独立 UUID 数据存储。切换账户不重建 WebView、不打断 PiP，删除账户会清理对应数据空间。多账户为一次性付费解锁（美国 US$0.99 / 中国大陆 ¥6.00），默认账户始终免费；账户入口在底部「更多」菜单和主页 Header。详见 [浏览器多账户说明](docs/browser-profiles.md)。
 - Safari 式非全屏布局：网页铺满全屏，底部玻璃控制栏浮在网页上方；内容初始避开顶部/底部安全区，滚动时可以滑到状态栏和底栏下方。
 - 底部控制栏始终单行，地址在胶囊内原地编辑；向下滚动时收缩，向上滑动或点地址栏时恢复原尺寸。
-- 底部栏拆成独立的液态玻璃块：返回圆钮、地址胶囊、标签方块、更多圆钮；多账户入口并入「更多」菜单，更多菜单集中放账户、桌面版、全屏、添加书签、分享、书签、历史、下载、主页和退出会话。
+- 底部栏拆成独立的液态玻璃块：返回圆钮、地址胶囊、标签方块、更多圆钮；多账户入口并入「更多」菜单。更多菜单是从底部控制栏上方展开的悬浮卡片，高度按内容自适应（屏幕不足时可滚动），不使用全屏 Sheet；桌面版、全屏、画中画、添加书签、分享、前进、标签页、书签、历史、下载、主页、浏览器账户、退出会话全部在首层直接可见。
 - 支持 Safari 式“请求桌面版网站”：桌面 User-Agent + WebKit 桌面内容模式，可选 CSS 布局宽度（1024/1280/1440/1920）。所选宽度会在首次加载时按屏幕可视宽度自动等比适配（fit-to-width），支持双指缩放与横竖屏重新适配；可在设置或页面菜单切换，当前标签立即重载。
 - 可选“记住密码”（默认关闭）：用户确认保存后，网页登录账号/密码仅写入本机 Keychain（不上传、不同步、私密标签不参与），再次访问时需确认才填充；设置中可查看站点、删除单条或清空。详见 [记住密码说明](docs/remember-password.md)。
 - 地址输入会按历史记录和书签实时匹配，在输入框下方/上方给出建议；选择后直接打开。
@@ -59,7 +59,7 @@ Airpip 是一个 iOS 原生（Swift + SwiftUI + WKWebView）现代浏览器原�
 - 真机登录、Cookie、网页输入由官方网页自身处理；系统移动端 User-Agent 保持不变。
 - 页面加载后向每个 frame 注入只读媒体探测脚本，观测 `video`、`canvas`、`iframe`、`readyState`、PiP 能力与媒体事件；不采集媒体 URL。支持 open shadow DOM 内的视频（Web Component 播放器）。
 - 优先使用网页 HTML5 PiP；当原生 `evaluateJavaScript` 缺少用户激活时，提供页面内轻量 PiP 控件并如实提示。
-- 支持三种画中画模式：**自动**（先试网页视频 PiP，真实失败后回退整页）、**原生视频**（仅 HTML5 视频 PiP）、**整个网页**（把原 WebView 视口实时转成视频帧）。整页 PiP 使用 `WKWebView.takeSnapshot` → `CVPixelBufferPool` → `CMSampleBuffer` → `AVSampleBufferDisplayLayer` → `AVPictureInPictureController`，不创建第二个 WebView、不刷新页面、不切换账户数据空间。详见 [Web PiP Engine 实施报告](docs/web-pip-engine.md)。
+- 支持三种画中画模式：**自动**（先试网页视频 PiP，真实失败后回退整页）、**原生视频**（仅 HTML5 视频 PiP）、**整个网页**（把原 WebView 视口实时转成视频帧）。整页 PiP 使用 `WKWebView.takeSnapshot` → `CVPixelBufferPool` → `CMSampleBuffer` → `AVSampleBufferDisplayLayer` → `AVPictureInPictureController`；快照请求 `afterScreenUpdates = true`，不安装自定义 `controlTimebase`，每帧使用主机时钟 PTS 并带 `DisplayImmediately`，不创建第二个 WebView、不刷新页面、不切换账户数据空间。详见 [Web PiP Engine 实施报告](docs/web-pip-engine.md)。
 - 整页 PiP 期间持续观测页面心跳、最大心跳间隔、WebSocket 连接/收发计数、网络状态与 WebContent 终止；帧新鲜度不足会进入 `stale` 并限频恢复，不会用历史帧假装实时。
 - 提供 Debug A/B 实验（`-CFOpenSchedulingExperiment`）对照 `WKPreferences.inactiveSchedulingPolicy` 的 `suspend/throttle/none`，并把实测后台时长、心跳增量、帧增量、WS、内存导出为 JSON。策略实验不代表 iOS 后台执行资格，也不证明服务器会话持续。
 - 用独立状态机区分：PiP 浮窗是否显示、媒体是否仍有播放观测、服务器端会话是否持续（后者始终显示 UNVERIFIED）。

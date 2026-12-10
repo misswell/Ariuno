@@ -191,17 +191,34 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
     @Published private(set) var lastFramePixelSignature: UInt64?
     @Published private(set) var lastError: String?
     @Published private(set) var averageFramesPerSecond: Double = 0
+    private(set) var latestPresentationTimeSeconds: Double = 0
 
     let displayLayer = AVSampleBufferDisplayLayer()
     private let converter: WebPiPFrameConverter
     private let now: () -> Date
+    private let hostTime: () -> CMTime
     private let freshnessTimeout: TimeInterval
     private let readinessProvider: (() -> Bool)?
-    private var timebase: CMTimebase?
     private var startedAt: Date?
     private var recentFrameTimes: [Date] = []
     private var lastDroppedAt: Date?
     private var isRenderingFrames = false
+    private var timebase: CMTimebase?
+    private let rendererQueue = DispatchQueue(
+        label: "com.misswell.Ariuno.webpip.renderer",
+        qos: .userInitiated
+    )
+    /// Only the newest snapshot matters for a live page. Holding one pending image avoids
+    /// building a backlog when the renderer is briefly busy and guarantees that the next
+    /// frame the renderer asks for is the freshest one, not an old queued snapshot.
+    private var pendingImage: UIImage?
+    /// A sample that was handed to the renderer but not yet accepted is retained. The renderer
+    /// can refuse an enqueue even after reporting ready; losing that sample would leave the
+    /// next timer tick to replace a still-displayed old frame.
+    private var pendingSampleBuffer: CMSampleBuffer?
+    private var pendingSampleCaptureTime: Date?
+    private var pendingSampleSignature: UInt64?
+    private var isRequestingMediaData = false
     /// A flush briefly leaves the renderer reporting `isReadyForMoreMediaData == false` even
     /// though it will accept the next frame. Recovery therefore permits exactly one enqueue to
     /// bypass the backpressure guard; normal throttling resumes immediately afterwards.
@@ -211,17 +228,26 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
         size: WebPiPFrameSize,
         freshnessTimeout: TimeInterval = 2.0,
         now: @escaping () -> Date = Date.init,
+        hostTime: @escaping () -> CMTime = {
+            CMClockGetTime(CMClockGetHostTimeClock())
+        },
         readinessProvider: (() -> Bool)? = nil
     ) throws {
         self.converter = try WebPiPFrameConverter(size: size)
         self.freshnessTimeout = freshnessTimeout
         self.now = now
+        self.hostTime = hostTime
         self.readinessProvider = readinessProvider
         super.init()
         configureLayer()
     }
 
     var frameSize: WebPiPFrameSize { converter.frameSize }
+    /// Test-visible evidence that a frame is waiting for renderer readiness rather than
+    /// having been silently discarded.
+    var pendingFrameCount: Int {
+        pendingImage == nil && pendingSampleBuffer == nil ? 0 : 1
+    }
     var isReadyForMoreMediaData: Bool {
         readinessProvider?() ?? displayLayer.sampleBufferRenderer.isReadyForMoreMediaData
     }
@@ -233,65 +259,103 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
     }
     var isStreaming: Bool { isRenderingFrames }
 
-    /// Starts the renderer timebase. The timebase is advanced by wall-clock time rather than
-    /// by a fabricated media clock, so each snapshot is stamped with its actual capture time.
+    /// Starts accepting live snapshot frames.
+    ///
+    /// Sample-buffer PiP needs a running control timebase. Without one AVKit can keep the
+    /// inline layer updating while the detached PiP renderer stops replacing its first
+    /// image. The timebase is anchored to the host clock, which is also the clock used for
+    /// every snapshot's PTS.
     func start() throws {
         guard !isRenderingFrames else { return }
-        var createdTimebase: CMTimebase?
-        let status = CMTimebaseCreateWithSourceClock(
-            allocator: kCFAllocatorDefault,
-            sourceClock: CMClockGetHostTimeClock(),
-            timebaseOut: &createdTimebase
-        )
-        guard status == noErr, let createdTimebase else {
-            throw WebPiPFramePipelineError.rendererFailed("无法创建时间基")
-        }
-        timebase = createdTimebase
-        displayLayer.controlTimebase = createdTimebase
-        CMTimebaseSetRate(createdTimebase, rate: 1.0)
+        try installHostClockTimebase()
         displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
         startedAt = now()
         framesEnqueued = 0
         framesDroppedForBackpressure = 0
         recentFrameTimes.removeAll()
+        pendingImage = nil
+        pendingSampleBuffer = nil
         lastError = nil
         isRenderingFrames = true
         state = .starting
+        startRequestingMediaData()
+    }
+
+    /// Re-arms the display layer when the system PiP window starts. AVKit can pause or replace
+    /// the layer timebase while transitioning presentations; restarting the same host-clock
+    /// timebase keeps later samples displayable without invalidating the content source.
+    func synchronizeTimebase(reanchor: Bool = false) {
+        guard isRenderingFrames else { return }
+        guard let timebase else { return }
+        displayLayer.controlTimebase = timebase
+        if reanchor || CMTimebaseGetRate(timebase) == 0 {
+            let hostNow = hostTime()
+            if reanchor || CMTimebaseGetTime(timebase) < hostNow {
+                CMTimebaseSetTime(timebase, time: hostNow)
+            }
+            CMTimebaseSetRate(timebase, rate: 1.0)
+        }
     }
 
     func enqueue(_ image: UIImage) {
         guard isRenderingFrames else { return }
-        guard let startedAt else { return }
-        let now = self.now()
-        let time = CMTime(seconds: now.timeIntervalSince(startedAt), preferredTimescale: 600)
-        let frameDuration = CMTime(value: 1, timescale: 30)
+        guard startedAt != nil else { return }
 
-        // Snapshot callbacks can arrive faster than the renderer drains. Drop the newest
-        // duplicate before allocating a pixel buffer; the page itself is not throttled.
-        if isReadyForMoreMediaData {
-            allowsOneFrameAfterRecovery = false
-        } else if allowsOneFrameAfterRecovery {
-            allowsOneFrameAfterRecovery = false
-        } else {
+        // Snapshot callbacks can arrive faster than the renderer drains. Replace the pending
+        // frame instead of rejecting every new snapshot; otherwise a renderer that reports
+        // "not ready" once would freeze PiP on the first frame forever.
+        let replacedPendingFrame = pendingImage != nil || pendingSampleBuffer != nil
+        if replacedPendingFrame {
             framesDroppedForBackpressure += 1
-            lastDroppedAt = now
-            return
+            lastDroppedAt = self.now()
         }
+        pendingImage = image
+        pendingSampleBuffer = nil
+        pendingSampleCaptureTime = nil
+        pendingSampleSignature = nil
+        if isReadyForMoreMediaData || allowsOneFrameAfterRecovery {
+            drainPendingFrameIfPossible()
+        }
+    }
 
+    /// Called by `requestMediaDataWhenReady`. The renderer invokes it when it can accept
+    /// another sample; taking the newest pending image here keeps the displayed frame fresh.
+    private func drainPendingFrameIfPossible() {
+        guard isRenderingFrames, pendingImage != nil || pendingSampleBuffer != nil else { return }
+        guard isReadyForMoreMediaData || allowsOneFrameAfterRecovery else { return }
         do {
-            let buffer = try converter.makeSampleBuffer(
-                from: image,
-                presentationTime: time,
-                duration: frameDuration
-            )
+            let buffer: CMSampleBuffer
+            if let pendingSampleBuffer {
+                buffer = pendingSampleBuffer
+            } else if let image = pendingImage {
+                buffer = try converter.makeSampleBuffer(
+                    from: image,
+                    presentationTime: hostTime(),
+                    duration: CMTime(value: 1, timescale: 30)
+                )
+                pendingImage = nil
+                pendingSampleBuffer = buffer
+                pendingSampleCaptureTime = self.now()
+                pendingSampleSignature = Self.pixelSignature(of: image)
+            } else {
+                return
+            }
+            resetRendererIfNeeded()
+            synchronizeTimebase()
             displayLayer.sampleBufferRenderer.enqueue(buffer)
             if let error = displayLayer.sampleBufferRenderer.error {
                 throw WebPiPFramePipelineError.rendererFailed(error.localizedDescription)
             }
+            let captureTime = pendingSampleCaptureTime ?? now()
+            pendingSampleBuffer = nil
+            pendingSampleCaptureTime = nil
+            allowsOneFrameAfterRecovery = false
             framesEnqueued += 1
-            lastFrameAt = now
-            lastFramePixelSignature = Self.pixelSignature(of: image)
-            recentFrameTimes.append(now)
+            lastFrameAt = captureTime
+            lastFramePixelSignature = pendingSampleSignature
+            pendingSampleSignature = nil
+            latestPresentationTimeSeconds = CMSampleBufferGetPresentationTimeStamp(buffer).seconds
+            recentFrameTimes.append(captureTime)
             if recentFrameTimes.count > 30 {
                 recentFrameTimes.removeFirst(recentFrameTimes.count - 30)
             }
@@ -309,15 +373,47 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
         }
     }
 
+    /// The renderer keeps this request for the lifetime of the session and invokes the block
+    /// whenever it can accept more media. The block never blocks waiting for a snapshot; it
+    /// only hands over the newest pending frame, so page capture and video rendering stay
+    /// independent.
+    private func startRequestingMediaData() {
+        guard !isRequestingMediaData else { return }
+        isRequestingMediaData = true
+        displayLayer.sampleBufferRenderer.requestMediaDataWhenReady(
+            on: rendererQueue
+        ) { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                guard self.isRenderingFrames else { return }
+                self.drainPendingFrameIfPossible()
+            }
+        }
+    }
+
     /// Stops accepting frames and removes the last image. A fresh pipeline is required after
     /// a WebContent termination because old frames are not evidence of a live page.
     func stop() {
         isRenderingFrames = false
         allowsOneFrameAfterRecovery = false
+        pendingImage = nil
+        pendingSampleBuffer = nil
+        pendingSampleCaptureTime = nil
+        pendingSampleSignature = nil
+        isRequestingMediaData = false
         displayLayer.sampleBufferRenderer.stopRequestingMediaData()
         displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: true, completionHandler: nil)
+        displayLayer.controlTimebase = nil
         timebase = nil
         state = .idle
+    }
+
+    /// A decoder reset or a failed renderer refuses new samples until it is flushed. Flushing
+    /// keeps the same display layer and PiP content source alive while restoring enqueueing.
+    private func resetRendererIfNeeded() {
+        let renderer = displayLayer.sampleBufferRenderer
+        guard renderer.status == .failed || renderer.requiresFlushToResumeDecoding else { return }
+        renderer.flush(removingDisplayedImage: false, completionHandler: nil)
     }
 
     /// Recovers a stalled renderer in place. Replacing the display layer would invalidate the
@@ -326,17 +422,22 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
     func recover() {
         guard isRenderingFrames else { return }
         displayLayer.sampleBufferRenderer.flush(removingDisplayedImage: false, completionHandler: nil)
-        if let timebase {
-            CMTimebaseSetRate(timebase, rate: 0)
-            CMTimebaseSetTime(timebase, time: .zero)
-            CMTimebaseSetRate(timebase, rate: 1.0)
-        }
         recentFrameTimes.removeAll()
         lastFrameAt = nil
         lastFramePixelSignature = nil
+        pendingImage = nil
+        pendingSampleBuffer = nil
+        pendingSampleCaptureTime = nil
+        pendingSampleSignature = nil
         lastError = nil
         allowsOneFrameAfterRecovery = true
         state = .starting
+        if let timebase {
+            CMTimebaseSetTime(timebase, time: hostTime())
+            CMTimebaseSetRate(timebase, rate: 1.0)
+        }
+        synchronizeTimebase(reanchor: true)
+        startRequestingMediaData()
     }
 
     func checkFreshness() {
@@ -358,6 +459,24 @@ final class WebPiPFramePipeline: NSObject, ObservableObject {
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = UIColor.black.cgColor
         displayLayer.preventsDisplaySleepDuringVideoPlayback = true
+    }
+
+    private func installHostClockTimebase() throws {
+        var createdTimebase: CMTimebase?
+        let status = CMTimebaseCreateWithSourceClock(
+            allocator: kCFAllocatorDefault,
+            sourceClock: CMClockGetHostTimeClock(),
+            timebaseOut: &createdTimebase
+        )
+        guard status == noErr, let createdTimebase else {
+            throw WebPiPFramePipelineError.rendererFailed("无法创建画中画时间基")
+        }
+        timebase = createdTimebase
+        displayLayer.controlTimebase = createdTimebase
+        // A newly-created timebase starts at zero. Samples are stamped with host-clock time,
+        // so the timebase must be moved to the same epoch before it is allowed to run.
+        CMTimebaseSetTime(createdTimebase, time: hostTime())
+        CMTimebaseSetRate(createdTimebase, rate: 1.0)
     }
 
     private func updateRate() {

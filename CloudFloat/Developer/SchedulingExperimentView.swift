@@ -97,9 +97,14 @@ final class SchedulingExperimentModel: ObservableObject {
     @Published private(set) var runs: [Run] = []
     @Published private(set) var isRunning = false
     @Published private(set) var status = "待开始"
+    /// Set only after the PiP session has started and the experiment is ready to background.
+    /// UI automation waits on this instead of matching free-form Chinese status text.
+    @Published private(set) var backgroundHint = false
     @Published private(set) var liveTicks = 0
     @Published private(set) var liveHeartbeatGap: TimeInterval = 0
     @Published private(set) var liveFrames = 0
+    @Published private(set) var pagePiPStateText = WebPagePiPSessionState.idle.displayText
+    @Published private(set) var pagePiPErrorText: String?
     @Published private(set) var serverStatus = "未启动"
     @Published var errorMessage: String?
 
@@ -241,6 +246,7 @@ final class SchedulingExperimentModel: ObservableObject {
 
         isRunning = true
         status = "前台预热 \(Int(warmupSeconds)) 秒"
+        backgroundHint = false
         liveTicks = 0
         liveFrames = 0
         runtimeMonitor.reset(reason: "experiment-start")
@@ -264,12 +270,16 @@ final class SchedulingExperimentModel: ObservableObject {
             session.onMetricsChanged = { [weak self] metrics in
                 self?.liveFrames = metrics.framesEnqueued
             }
+            session.onStateChanged = { [weak self] state in
+                self?.pagePiPStateText = state.displayText
+            }
             pagePiPSession = session
             do {
                 try await session.start(mode: .entirePage)
                 run.pipStarted = true
             } catch {
                 run.pipError = error.localizedDescription
+                pagePiPErrorText = error.localizedDescription
             }
         }
 
@@ -277,6 +287,10 @@ final class SchedulingExperimentModel: ObservableObject {
         run.framesAtStart = pagePiPSession?.metrics.framesEnqueued ?? 0
         activeRun = run
         phase = .background
+        // A failed page-PiP start is not a background-ready experiment. Without a live system
+        // PiP window iOS may suspend the app immediately, so only report readiness when the
+        // run either deliberately omits PiP or the system actually started it.
+        backgroundHint = !usesPagePiP || run.pipStarted
         if currentScenePhase == .background {
             // The tester backgrounded the app during warmup. Background time starts now, not
             // at the beginning of the warmup.
@@ -376,6 +390,7 @@ final class SchedulingExperimentModel: ObservableObject {
         phase = .idle
         isRunning = false
         startedAt = nil
+        backgroundHint = false
         teardownSession()
         status = "已取消"
     }
@@ -461,12 +476,24 @@ struct SchedulingExperimentView: View {
 
             Section("当前状态") {
                 LabeledContent("状态", value: model.status)
+                    .accessibilityIdentifier("scheduling-status")
+                Text(model.backgroundHint ? "background-ready" : "not-ready")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("scheduling-readiness")
                 LabeledContent("测试服务器", value: model.serverStatus)
                 LabeledContent("系统 PiP", value: model.isPagePiPSupported ? "支持" : "不支持")
                 LabeledContent("已应用策略", value: model.activePolicyName)
                 LabeledContent("心跳计数", value: "\(model.liveTicks)")
                 LabeledContent("最大心跳间隔", value: String(format: "%.2f 秒", model.liveHeartbeatGap))
                 LabeledContent("画面帧", value: "\(model.liveFrames)")
+                LabeledContent("网页 PiP", value: model.pagePiPStateText)
+                if let error = model.pagePiPErrorText {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier("scheduling-pip-error")
+                }
             }
 
             if !model.runs.isEmpty {

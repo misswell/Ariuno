@@ -1,10 +1,10 @@
 # Web PiP Engine（整页画中画）实施报告
 
-- 报告日期：2026-12-09
-- 基线：`main` @ `f166872`（1.3.0 / 27），工作区含多账户解锁与本功能两组改动
+- 报告日期：2026-12-10
+- 基线：`main` @ `181c8bd`（1.3.0 / 28），工作区含网页 PiP 实时刷新修复；本轮发布构建递增至 1.3.0 (31)
 - 环境：Xcode 27.2（27B52）/ iOS 27.2 SDK；模拟器 iPhone 17 Pro（iPhone18,1），iOS 26.3.1
-- 真机：iPhone 15 Pro（`00008130-000E782A26B8001C`）当前 `unavailable`（锁定/离线），**本轮未执行真机测试**
-- 结论：代码、自动化与模拟器验证完成；**系统 PiP、后台连续性、云游戏排队→游戏、内存曲线在真机上均为 UNVERIFIED**，不得标记为已完成。
+- 真机：iPhone 15 Pro（`00008130-000E782A26B8001C`）已配对，但 2026-12-10 连接状态为 `unavailable`（`CoreDeviceError 4016`），无法安装或启动 Runner；**真机 PiP 实时画面与后台连续性仍为 UNVERIFIED**
+- 结论：修复了当前管线中两个高风险点——PiP 启动后清空 timebase / 使用 `DisplayImmediately`，以及后台等待不会到来的前台屏幕更新；并完成模拟器自动化验证。**系统 PiP 画面更新、后台连续性、云游戏排队→游戏、内存曲线在真机上均为 UNVERIFIED**，不得标记为已完成。
 
 ## 1. 实际修改的文件
 
@@ -18,11 +18,11 @@
 | `CloudFloat/Developer/SchedulingExperimentView.swift` | `inactiveSchedulingPolicy` A/B 实验与 JSON 导出；Debug 专用 |
 | `CloudFloat/TestPages/cloud-session-lab.html` | 通用“排队 → 游戏”测试页（Canvas + WebSocket，无站点业务逻辑） |
 | `CloudFloat/Tests/WebPageRuntimeMonitorTests.swift` | 心跳聚合、脱敏、上限、心跳间隔、探针脚本不伪造可见性 |
-| `CloudFloat/Tests/WebPiPFramePipelineTests.swift` | 像素格式、采样、背压、新鲜度、签名、恢复 |
-| `CloudFloat/Tests/WebPagePictureInPictureSessionTests.swift` | 平台/窗口/页面门控、资源释放、进程终止、后台计时、零视口 |
+| `CloudFloat/Tests/WebPiPFramePipelineTests.swift` | 像素格式、采样、立即显示、无自定义时间基、连续换帧、显示层像素变化、背压、新鲜度、签名、恢复 |
+| `CloudFloat/Tests/WebPagePictureInPictureSessionTests.swift` | 平台/窗口/页面门控、资源释放、进程终止、后台计时、零视口、快照新鲜度配置 |
 | `CloudFloat/Tests/InactiveSchedulingPolicyTests.swift` | 启动参数解析、策略映射、新配置生效 |
 | `CloudFloat/Tests/SchedulingExperimentTests.swift` | 实验结论判定、PiP 摘要、导出不含占位数据 |
-| `CloudFloat/Tests/CloudSessionLabIntegrationTests.swift` | 真实 WKWebView：心跳、WebSocket tick/ack、Canvas 帧、排队→游戏、同一 WebView |
+| `CloudFloat/Tests/CloudSessionLabIntegrationTests.swift` | 真实 WKWebView：心跳、WebSocket tick/ack、Canvas 帧、排队→游戏、同一 WebView、快照跟随动画 |
 | `CloudFloat/Tests/WebSocketRuntimeTests.swift` | 本地 RFC 6455 握手/掩码/计数 |
 
 修改：
@@ -49,14 +49,16 @@
 | API | 用途 |
 |---|---|
 | `WKWebView.takeSnapshot(with:completionHandler:)` | 抓取原 WebView 视口 |
-| `WKSnapshotConfiguration` | 限定 rect 与输出宽度 |
+| `WKSnapshotConfiguration` | 限定可见视口 rect、输出宽度与 `afterScreenUpdates = true` |
 | `WKPreferences.inactiveSchedulingPolicy` | `suspend / throttle / none` A/B |
 | `WKUserScript` + `WKScriptMessageHandler` | 全 frame 心跳 / WebSocket 计数桥 |
 | `CVPixelBufferPoolCreate` / `CVPixelBufferPoolCreatePixelBuffer` | 固定尺寸 BGRA + IOSurface 复用 |
 | `CGBitmapContext` / `CGContext.draw` | 等比绘制、黑边填充 |
 | `CMVideoFormatDescriptionCreateForImageBuffer` | 像素缓冲格式描述 |
 | `CMSampleBufferCreateReadyWithImageBuffer` | 生成带真实 PTS 的样本 |
-| `CMTimebaseCreateWithSourceClock` / `CMTimebaseSetRate` | 主机时钟时间基 |
+| `CMClockGetHostTimeClock` | 每帧真实主机时钟 PTS |
+| `CMTimebaseCreateWithSourceClock` / `CMTimebaseSetTime` / `CMTimebaseSetRate` | 对齐主机时钟并以 1.0 速率驱动 PiP 时间轴 |
+| `AVSampleBufferDisplayLayer.requestMediaDataWhenReady` | 就绪后消费最新待显示帧 |
 | `AVSampleBufferDisplayLayer` | 显示层、就绪/背压、flush |
 | `AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer:playbackDelegate:)` | 系统 PiP 内容源 |
 | `AVPictureInPictureController` + delegate | 启动/停止/失败/恢复 UI |
@@ -72,8 +74,9 @@
 2. **三种模式**：自动 / 原生视频 / 整个网页；自动模式仅在 HTML5 视频 PiP 真实失败后回退。
 3. **单一系统 PiP**：整页与视频 PiP 互斥，由 `PiPManager` 统一管理。
 4. **自适应帧率**：快照间隔 0.12–0.5 秒，按实测 fps 调整（>6 fps 用 0.1 秒，2–6 fps 用 0.2 秒，否则 0.5 秒），最长边 720 px。
-5. **背压**：渲染器未就绪时丢新帧并计数，不堆积内存。
-6. **恢复**：截图卡住 ≥3 秒释放占位；画面过期触发限频原地 flush + 重启 timebase；WebContent 终止则结束会话，要求页面恢复。
+5. **时间基、快照新鲜度与持续出帧**：显示层安装以 `CMClockGetHostTimeClock()` 为源时钟的 `controlTimebase`，把 timebase 对齐到当前主机时间并以速率 `1.0` 运行；每帧 PTS 使用同一主机时钟。系统 PiP 启动时 `synchronizeTimebase(reanchor:)` 恢复并重新启动该时间基，而不是清空它。样本不使用 `DisplayImmediately`，避免与运行中的 timebase 组合。`WKSnapshotConfiguration` 设置 `rect = (0,0,webView.bounds.size)`；前台使用 `afterScreenUpdates = true` 等待最新渲染，后台则使用当前已提交画面，避免等待一个不会再到来的显示更新。
+6. **背压**：渲染器未就绪时只保留最新待显示帧并计数；就绪回调消费该帧，不堆积历史帧、不阻塞主线程。
+7. **恢复**：截图卡住 ≥3 秒释放占位；画面过期触发限频原地 flush、清空旧帧证据并重新请求媒体数据；WebContent 终止则结束会话，要求页面恢复。
 7. **不伪造证据**：心跳、WebSocket、帧签名、内存均为实测；浮窗出现不等于挂机成功；服务器会话仍为 UNVERIFIED。
 8. **生命周期收尾**：停止、启动失败和 WebContent 终止共用同一条清理路径；若停止发生在后台，会立即结算后台计时，避免指标在会话结束后继续增长。
 9. **跨标签退出与返回**：任意标签的“退出画中画”会停止当前系统 PiP 来源；从系统浮窗返回时按来源 tabID 激活原标签，不重建或刷新 WebView。
@@ -81,28 +84,30 @@
 ## 4. 构建与自动化
 
 ```bash
-xcodegen generate
-xcodebuild build -project Ariuno.xcodeproj -scheme Ariuno -sdk iphonesimulator \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  -derivedDataPath /tmp/ariuno-dd build CODE_SIGNING_ALLOWED=NO
-# => ** BUILD SUCCEEDED **（2026-12-09）
+xcodebuild build-for-testing -project Ariuno.xcodeproj -scheme Ariuno \
+  -destination 'platform=iOS Simulator,id=4F2CA7A5-367C-4D1F-B6E1-AC0D8766DC69' \
+  -quiet
+# => 编译成功（2026-12-10）
 
-xcodebuild test -project Ariuno.xcodeproj -scheme Ariuno \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-  -derivedDataPath /tmp/ariuno-dd -only-testing:AriunoTests CODE_SIGNING_ALLOWED=NO
-# => Executed 361 tests, with 5 skipped and 16 failures (10 unexpected)
+xcodebuild test-without-building -project Ariuno.xcodeproj -scheme Ariuno \
+  -destination 'platform=iOS Simulator,id=4F2CA7A5-367C-4D1F-B6E1-AC0D8766DC69' \
+  -only-testing:AriunoTests/WebPiPFramePipelineTests \
+  -only-testing:AriunoTests/WebPagePictureInPictureSessionTests \
+  -only-testing:AriunoTests/InactiveSchedulingPolicyTests \
+  -only-testing:AriunoTests/CloudSessionLabIntegrationTests
+# => 36/36 PASS
 ```
 
 失败全部为 Keychain `-34018`（`CredentialAutofillTests` 6 项、`CredentialStoreTests` 5 项，共 11 个测试产生 16 条失败），在干净 `HEAD` 同样复现，与本功能无关。Web PiP 相关套件全部通过：
 
 | 套件 | 数量 | 结果 |
 |---|---:|---|
-| `WebPiPFramePipelineTests` | 8 | PASS |
+| `WebPiPFramePipelineTests` | 14 | PASS |
 | `WebPageRuntimeMonitorTests` | 8 | PASS |
-| `WebPagePictureInPictureSessionTests` | 12 | PASS |
+| `WebPagePictureInPictureSessionTests` | 13 | PASS |
 | `InactiveSchedulingPolicyTests` | 6 | PASS |
 | `SchedulingExperimentTests` | 7 | PASS |
-| `CloudSessionLabIntegrationTests` | 2 | PASS |
+| `CloudSessionLabIntegrationTests` | 3 | PASS |
 | `WebSocketRuntimeTests` | 6 | PASS |
 | `MediaSchedulingTests` / `PiPSourceCloseTests` / `BrowserFeatureTests` | 7 / 6 / 8 | PASS |
 | `DiagnosticsStoreTests` | 8 | PASS |
@@ -111,7 +116,7 @@ xcodebuild test -project Ariuno.xcodeproj -scheme Ariuno \
 
 - 真实 `WKWebView` 加载本地 `cloud-session-lab.html`，注入探针后收到真实心跳；
 - 页面真实创建 WebSocket 连到本地 `/runtime`，收到 `tick`、发送 `ack`，原生计数增加；
-- Canvas 每帧重绘，像素签名出现多个不同值；
+- Canvas 每帧重绘，像素签名出现多个不同值；连续 `takeSnapshot` 的 PNG 不同，证明截图不是缓存帧；
 - 排队阶段自动进入游戏阶段，全过程同一 `WKWebView` 实例，无 reload；
 - 探针只读取 `document.visibilityState`，不写入、不伪造。
 
@@ -189,14 +194,16 @@ Apple Development 签名的可安装 IPA，但未执行真机安装、系统 PiP
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | 构建 | ✅ 已验证 | 模拟器 Debug，`BUILD SUCCEEDED` |
-| 自动化（Web PiP 相关） | ✅ 通过 | 见上表 |
+| 自动化（Web PiP 相关） | ✅ 通过 | build 31 聚焦回归 44/44（管线 14、会话 13、调度 6、云会话集成 3、WebSocket 6、UI 2） |
 | 自动化（全量） | ◐ 361 项，5 跳过，11 个 Keychain 测试失败 | 干净 HEAD 同样失败，非本功能回归 |
 | 自动化（XCUITest） | ✅ 24 项，2 跳过，0 失败 | 模拟器；设备专用用例跳过 |
-| 整页 PiP 系统浮窗 | ⬜ UNVERIFIED | 模拟器不支持；真机不可用 |
+| 整页 PiP 系统浮窗 | ⬜ UNVERIFIED | 模拟器不支持；真机 `unavailable` |
 | 后台 JS/WebSocket 连续性 | ⬜ UNVERIFIED | 需真机 A/B |
 | 云游戏排队→游戏 | ◐ 本地测试页通过 | 真实站点未验证 |
 | 后台挂机 | ⛔ 不可宣称 | 服务器空闲策略与系统后台限制均未证明 |
 | 真机内存/CPU | ⬜ UNVERIFIED | 仅有代码内 `task_info` 采样与模拟器数据 |
+| 更多菜单稳定性 | ✅ 模拟器 UI 已验证 | 悬浮菜单按内容自适应高度，不再使用会重排/重置的 `Menu` 或全屏 Sheet；全部入口保持首层可见；UI 测试通过 |
+| TestFlight | ✅ build 31 已分发 | `1.3.0 (31)`，`VALID`，内部测试组已显式授权；设备安装与实际 PiP 未验证 |
 
 ## 8. 尚未解决的问题
 

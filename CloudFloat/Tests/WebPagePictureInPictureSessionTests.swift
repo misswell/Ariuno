@@ -318,6 +318,51 @@ final class WebPagePictureInPictureSessionTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 400_000_000)
     }
 
+    func testSnapshotConfigurationRequestsFreshScreenUpdates() async throws {
+        let configuration = WKWebViewConfiguration()
+        let runtimeMonitor = WebPageRuntimeMonitor(configuration: configuration)
+        let webView = WKWebView(
+            frame: CGRect(x: 0, y: 0, width: 360, height: 640),
+            configuration: configuration
+        )
+        runtimeMonitor.attach(webView: webView)
+        var capturedConfigurations: [WKSnapshotConfiguration] = []
+        let session = WebPagePictureInPictureSession(
+            tabID: UUID(),
+            webView: webView,
+            runtimeMonitor: runtimeMonitor,
+            snapshotProvider: { configuration, completion in
+                capturedConfigurations.append(configuration)
+                completion(
+                    UIGraphicsImageRenderer(size: CGSize(width: 16, height: 16)).image { context in
+                        UIColor.systemBlue.setFill()
+                        context.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+                    },
+                    nil
+                )
+            },
+            platformSupportsPiP: { false }
+        )
+        defer { runtimeMonitor.shutdown() }
+
+        _ = try await session.performSnapshot()
+
+        let snapshotConfiguration = try XCTUnwrap(capturedConfigurations.first)
+        XCTAssertTrue(
+            snapshotConfiguration.afterScreenUpdates,
+            "a cached WebKit render would freeze PiP while the live page continues"
+        )
+        XCTAssertEqual(snapshotConfiguration.rect, CGRect(x: 0, y: 0, width: 360, height: 640))
+
+        session.handleAppPhase(background: true)
+        _ = try await session.performSnapshot()
+        let backgroundConfiguration = try XCTUnwrap(capturedConfigurations.last)
+        XCTAssertFalse(
+            backgroundConfiguration.afterScreenUpdates,
+            "background snapshots must not wait for a foreground screen update that never arrives"
+        )
+    }
+
     private struct Fixture {
         let webView: WKWebView
         let runtimeMonitor: WebPageRuntimeMonitor
